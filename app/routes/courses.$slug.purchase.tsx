@@ -271,7 +271,7 @@ export function meta({ loaderData }: Route.MetaArgs) {
   const title = loaderData?.course?.title ?? "Purchase";
   return [
     { title: `Confirm Purchase: ${title} — Cadence` },
-    { name: "description", content: `Confirm your enrollment in ${title}` },
+    { name: "description", content: `Confirm your Place on ${title}` },
   ];
 }
 

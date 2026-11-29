@@ -43,8 +43,8 @@ function getCourseEnrolledStudents(courseId: number) {
     .all();
 }
 
-// Learners whose place was taken away keep their progress, so they still show
-// on the roster. They have no Enrollment, so their purchase date stands in.
+// Learners whose Place on the course was taken away keep their progress, so
+// they still show on the roster. With no place, their purchase date stands in.
 function getCourseLapsedStudents(courseId: number, enrolledUserIds: number[]) {
   const lessonIds = getCourseLessonIds(courseId);
   if (lessonIds.length === 0) return [];

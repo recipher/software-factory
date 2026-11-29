@@ -216,7 +216,7 @@ function getRefundFigures(db: Queryable, purchase: Purchase): RefundFigures {
 const RULE_BREAK_ERRORS: Record<RuleBreak, string> = {
   window_closed: `The ${REFUND_WINDOW_DAYS}-day window has closed.`,
   watched_too_much:
-    "You have watched too much of this course to get a refund.",
+    "You have watched too much of this course to request a refund.",
   completed_too_much:
     "You have completed too much of this course to request a refund.",
   seat_claimed: "A Team Licence with a claimed Seat cannot be refunded.",
@@ -400,7 +400,7 @@ export function raiseRefundRequest(
         `We have your refund request for "${course.title}".`,
         `The refund is for ${formatPrice(purchase.amountPaid)}, the amount you paid.`,
         "",
-        "Our team reviews every refund request by hand. You do not need to do anything else — we will email you again when it is done.",
+        "Every refund request is reviewed by hand. You do not need to do anything else — we will email you again when it is done.",
         "",
         "— The Cadence team",
       ].join("\n"),
@@ -457,8 +457,8 @@ export type RefundRequestForReview = {
 
 /**
  * The Refund Requests a Platform Admin reviews, oldest first. The figures are
- * live, not a snapshot from when the request was raised: the buyer keeps the
- * course while it is open, so what matters is how far they have got now.
+ * live, not a snapshot from when the request was raised: the buyer keeps their
+ * Place on the course while it is open, so what matters is how far they have got now.
  */
 export function listRefundRequestsForReview(
   db: Queryable,
@@ -605,7 +605,7 @@ function findOpenRefundRequest(
 /**
  * Approves an Open Refund Request and ends what its Purchase granted.
  *
- * - An Individual Purchase: the buyer loses their place on the course, unless
+ * - An Individual Purchase: the buyer loses their Place on the course, unless
  *   they also hold a Claimed Seat for it (docs/adr/0004). Their progress stays
  *   (docs/adr/0001).
  * - A Team Licence: its Unclaimed Seats can never be claimed. Refused if any

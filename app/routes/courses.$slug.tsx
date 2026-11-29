@@ -552,7 +552,7 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
 
   useEffect(() => {
     if (searchParams.get("already_enrolled") === "1") {
-      toast.info("You're already enrolled in this course.");
+      toast.info("You already have a Place on this course.");
       setSearchParams(
         (prev) => {
           prev.delete("already_enrolled");

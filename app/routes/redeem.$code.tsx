@@ -36,9 +36,9 @@ function isUserEnrolled(userId: number, courseId: number) {
 }
 
 const SEAT_ON_HOLD =
-  "This seat can't be claimed right now. Ask the person who shared it with you.";
+  "This Seat can't be claimed right now. Ask the person who shared it with you.";
 const SEAT_REFUNDED =
-  "This seat is no longer available. Ask the person who shared it with you.";
+  "This Seat is no longer available. Ask the person who shared it with you.";
 
 type RedeemResult =
   | { ok: true; enrollment: typeof enrollments.$inferSelect }
@@ -51,11 +51,11 @@ function redeemCoupon(
 ): RedeemResult {
   const coupon = getCouponByCode(code);
   if (!coupon) {
-    return { ok: false, error: "Coupon not found" };
+    return { ok: false, error: "Seat not found" };
   }
 
   if (coupon.redeemedByUserId !== null) {
-    return { ok: false, error: "Coupon has already been redeemed" };
+    return { ok: false, error: "This Seat has already been claimed" };
   }
 
   const availability = getSeatAvailability(db, coupon);
@@ -78,7 +78,7 @@ function redeemCoupon(
     .get();
 
   if (existingEnrollment) {
-    return { ok: false, error: "You are already enrolled in this course" };
+    return { ok: false, error: "You already have a Place on this course" };
   }
 
   const purchase = db
@@ -91,7 +91,7 @@ function redeemCoupon(
     return {
       ok: false,
       error:
-        "This coupon can only be redeemed from the same country as the purchaser",
+        "This Seat can only be claimed from the same country as the buyer",
     };
   }
 
@@ -121,10 +121,10 @@ const redeemActionSchema = z.object({
 });
 
 export function meta({ loaderData }: Route.MetaArgs) {
-  const title = loaderData?.course?.title ?? "Redeem Coupon";
+  const title = loaderData?.course?.title ?? "Claim a Seat";
   return [
-    { title: `Redeem: ${title} — Cadence` },
-    { name: "description", content: `Redeem your coupon for ${title}` },
+    { title: `Claim a Seat: ${title} — Cadence` },
+    { name: "description", content: `Claim your Seat on ${title}` },
   ];
 }
 
@@ -133,7 +133,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   const coupon = getCouponByCode(code);
   if (!coupon) {
-    throw data("Coupon not found.", { status: 404 });
+    throw data("Seat not found.", { status: 404 });
   }
 
   const currentUserId = await getCurrentUserId(request);
@@ -241,9 +241,9 @@ export default function Redeem({
 
   return (
     <div className="mx-auto max-w-2xl p-6 lg:p-8">
-      <h1 className="mb-2 text-2xl font-bold">Redeem Coupon</h1>
+      <h1 className="mb-2 text-2xl font-bold">Claim a Seat</h1>
       <p className="mb-8 text-muted-foreground">
-        You&apos;ve been invited to enroll in a course.
+        You&apos;ve been given a Seat on a course.
       </p>
 
       <Card>
@@ -254,7 +254,7 @@ export default function Redeem({
 
           <h2 className="mb-2 text-xl font-semibold">{course.title}</h2>
           <p className="mb-6 text-sm text-muted-foreground">
-            Coupon code:{" "}
+            Seat:{" "}
             <code className="rounded bg-muted px-2 py-0.5">{code}</code>
           </p>
 
@@ -263,12 +263,12 @@ export default function Redeem({
               <div className="flex items-center justify-center gap-2 text-destructive">
                 <AlertCircle className="size-5" />
                 <span className="font-medium">
-                  This coupon has already been used
+                  This Seat has already been claimed
                 </span>
               </div>
               <p className="mt-2 text-sm text-muted-foreground">
-                Someone has already claimed this seat. Please ask the person who
-                shared this link for a new coupon.
+                Someone has already claimed this Seat. Please ask the person who
+                shared this link for a new one.
               </p>
             </div>
           ) : alreadyEnrolled ? (
@@ -276,12 +276,12 @@ export default function Redeem({
               <div className="flex items-center justify-center gap-2 text-green-700 dark:text-green-400">
                 <CheckCircle2 className="size-5" />
                 <span className="font-medium">
-                  You&apos;re already enrolled
+                  You already have a Place on this course
                 </span>
               </div>
               <p className="mt-2 text-sm text-muted-foreground">
-                You already have access to this course. The coupon has not been
-                used, so it can still be shared with someone else.
+                You don&apos;t need this Seat. It has not been claimed, so it can
+                still be shared with someone else.
               </p>
               <Link to={`/courses/${course.slug}`}>
                 <Button className="mt-4" size="lg">
@@ -306,9 +306,9 @@ export default function Redeem({
                 <span className="font-medium">Region restriction</span>
               </div>
               <p className="mt-2 text-sm text-muted-foreground">
-                This coupon can only be redeemed from the same country as the
-                person who purchased it. Your location doesn&apos;t match the
-                purchaser&apos;s country.
+                This Seat can only be claimed from the same country as the
+                person who bought it. Your location doesn&apos;t match the
+                buyer&apos;s country.
               </p>
             </div>
           ) : (
@@ -319,7 +319,7 @@ export default function Redeem({
                 className="w-full max-w-sm"
                 disabled={isSubmitting}
               >
-                {isSubmitting ? "Enrolling..." : "Enroll Now"}
+                {isSubmitting ? "Claiming..." : "Claim Seat"}
               </Button>
             </fetcher.Form>
           )}
