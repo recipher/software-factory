@@ -11,9 +11,9 @@ vi.mock("~/db", () => ({
   },
 }));
 
-import { getRefundOffer } from "./refunds.server";
+import { checkRefundable } from "./refunds.server";
 
-describe("getRefundOffer", () => {
+describe("checkRefundable", () => {
   let buyerId: number;
   let courseId: number;
 
@@ -24,12 +24,45 @@ describe("getRefundOffer", () => {
     courseId = base.course.id;
   });
 
+  function enroll() {
+    testDb.insert(schema.enrollments).values({ userId: buyerId, courseId }).run();
+  }
+
   function buy(amountPaid: number, country: string | null = "US") {
+    enroll();
     return testDb
       .insert(schema.purchases)
       .values({ userId: buyerId, courseId, amountPaid, country })
       .returning()
       .get();
+  }
+
+  // A team Purchase does not enroll its Buyer: each Seat is claimed with a
+  // coupon code instead.
+  function buyForTeam(amountPaid: number, seats: number) {
+    const purchase = testDb
+      .insert(schema.purchases)
+      .values({ userId: buyerId, courseId, amountPaid, country: "US" })
+      .returning()
+      .get();
+    const team = testDb.insert(schema.teams).values({}).returning().get();
+    for (let seat = 1; seat <= seats; seat++) {
+      testDb
+        .insert(schema.coupons)
+        .values({
+          teamId: team.id,
+          courseId,
+          code: `SEAT-${seat}`,
+          purchaseId: purchase.id,
+        })
+        .run();
+    }
+    return purchase;
+  }
+
+  function amountOffered() {
+    const result = checkRefundable(buyerId, courseId);
+    return result.refundable ? result.amount : undefined;
   }
 
   it("offers the amount the Buyer paid, not the course's list price", () => {
@@ -40,31 +73,82 @@ describe("getRefundOffer", () => {
       .where(eq(schema.courses.id, courseId))
       .run();
 
-    const offer = getRefundOffer(buyerId, courseId);
-
-    expect(offer?.amount).toBe(7900);
+    expect(amountOffered()).toBe(7900);
   });
 
   it("offers the discounted amount paid on a Purchase made at a purchasing-power price", () => {
     buy(3950, "IN");
 
-    const offer = getRefundOffer(buyerId, courseId);
-
-    expect(offer?.amount).toBe(3950);
+    expect(amountOffered()).toBe(3950);
   });
 
   it("offers the whole team Purchase, not the price of one Seat", () => {
-    const purchase = buy(23700);
-    const team = testDb.insert(schema.teams).values({}).returning().get();
-    for (const code of ["SEAT-1", "SEAT-2", "SEAT-3"]) {
+    buyForTeam(23700, 3);
+
+    expect(amountOffered()).toBe(23700);
+  });
+
+  it("is not Refundable when the Buyer is no longer enrolled", () => {
+    buy(7900);
+    testDb.delete(schema.enrollments).run();
+
+    expect(checkRefundable(buyerId, courseId)).toEqual({
+      refundable: false,
+      reason: "not-enrolled",
+    });
+  });
+
+  it("is not Refundable once half the course's lessons are completed", () => {
+    buy(7900);
+    const module = testDb
+      .insert(schema.modules)
+      .values({ courseId, title: "Basics", position: 1 })
+      .returning()
+      .get();
+    const lessonIds = [1, 2, 3, 4].map(
+      (position) =>
+        testDb
+          .insert(schema.lessons)
+          .values({ moduleId: module.id, title: `Lesson ${position}`, position })
+          .returning()
+          .get().id
+    );
+    for (const lessonId of lessonIds.slice(0, 2)) {
       testDb
-        .insert(schema.coupons)
-        .values({ teamId: team.id, courseId, code, purchaseId: purchase.id })
+        .insert(schema.lessonProgress)
+        .values({
+          userId: buyerId,
+          lessonId,
+          status: schema.LessonProgressStatus.Completed,
+        })
         .run();
     }
 
-    const offer = getRefundOffer(buyerId, courseId);
+    expect(checkRefundable(buyerId, courseId)).toEqual({
+      refundable: false,
+      reason: "completed-too-much",
+    });
+  });
 
-    expect(offer?.amount).toBe(23700);
+  it("is Refundable for a team Purchase although its Buyer is not enrolled", () => {
+    buyForTeam(23700, 3);
+
+    expect(checkRefundable(buyerId, courseId).refundable).toBe(true);
+  });
+
+  it("is not Refundable when the Purchase is dated after today", () => {
+    const purchase = buy(7900);
+    const nextWeek = new Date();
+    nextWeek.setDate(nextWeek.getDate() + 7);
+    testDb
+      .update(schema.purchases)
+      .set({ createdAt: nextWeek.toISOString() })
+      .where(eq(schema.purchases.id, purchase.id))
+      .run();
+
+    expect(checkRefundable(buyerId, courseId)).toEqual({
+      refundable: false,
+      reason: "outside-window",
+    });
   });
 });

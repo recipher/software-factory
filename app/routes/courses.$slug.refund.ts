@@ -13,15 +13,9 @@ import { eq } from "drizzle-orm";
 import { parseFormData, parseParams } from "~/lib/validation";
 import { formatPrice } from "~/lib/utils";
 import {
-  REFUND_WATCH_LIMIT_SECONDS,
   REFUND_WINDOW_DAYS,
-  calendarDay,
-  getLatestPurchase,
-  getLessonIdsForCourse,
-  getRequestedRefundRequest,
-  getSecondsWatched,
-  hasClaimedSeat,
-  lastDayOfRefundWindow,
+  checkRefundable,
+  type NotRefundableReason,
 } from "~/lib/refunds.server";
 
 const refundParamsSchema = z.object({
@@ -35,6 +29,38 @@ const refundRequestSchema = z.object({
     .min(10, "Tell us a little more about why you want a refund.")
     .max(1000, "Please keep your reason under 1000 characters."),
 });
+
+const notRefundableResponses: Record<
+  NotRefundableReason,
+  { message: string; status: number }
+> = {
+  "not-enrolled": {
+    message: "You must be enrolled in this course to request a refund.",
+    status: 403,
+  },
+  "not-bought": { message: "You have not bought this course.", status: 403 },
+  "already-requested": {
+    message: "You already have a refund request for this purchase.",
+    status: 409,
+  },
+  "outside-window": {
+    message: `This purchase is outside its ${REFUND_WINDOW_DAYS}-day refund window.`,
+    status: 403,
+  },
+  "completed-too-much": {
+    message: "You have completed too much of this course to get a refund.",
+    status: 403,
+  },
+  "watched-too-much": {
+    message: "You have watched too much of this course to get a refund.",
+    status: 403,
+  },
+  // A claimed Seat belongs to the Learner who claimed it.
+  "seat-claimed": {
+    message: "A purchase with a claimed team seat cannot be refunded.",
+    status: 403,
+  },
+};
 
 function getCourseBySlug(slug: string) {
   return db.select().from(courses).where(eq(courses.slug, slug)).get();
@@ -90,48 +116,14 @@ export async function action({ params, request }: Route.ActionArgs) {
     throw data("User not found", { status: 404 });
   }
 
-  const purchase = getLatestPurchase(currentUserId, course.id);
+  const refundability = checkRefundable(currentUserId, course.id);
 
-  if (!purchase) {
-    throw data("You have not bought this course.", { status: 403 });
+  if (!refundability.refundable) {
+    const { message, status } = notRefundableResponses[refundability.reason];
+    throw data(message, { status });
   }
 
-  if (getRequestedRefundRequest(purchase.id)) {
-    throw data("You already have a refund request for this purchase.", {
-      status: 409,
-    });
-  }
-
-  // A Purchase with a claimed Seat is not Refundable: that Seat belongs to
-  // the Learner who claimed it.
-  if (hasClaimedSeat(purchase.id)) {
-    throw data("A purchase with a claimed team seat cannot be refunded.", {
-      status: 403,
-    });
-  }
-
-  const today = calendarDay(new Date());
-  const withinRefundWindow = today <= lastDayOfRefundWindow(purchase.createdAt);
-
-  if (!withinRefundWindow) {
-    throw data(`The ${REFUND_WINDOW_DAYS}-day refund window has closed.`, {
-      status: 403,
-    });
-  }
-
-  const watchedSeconds = getSecondsWatched(
-    currentUserId,
-    getLessonIdsForCourse(course.id)
-  );
-
-  if (watchedSeconds >= REFUND_WATCH_LIMIT_SECONDS) {
-    throw data("You have watched too much of this course to get a refund.", {
-      status: 403,
-    });
-  }
-
-  // A Refund is always the amount paid for the Purchase.
-  const refundAmount = purchase.amountPaid;
+  const { purchase, amount: refundAmount } = refundability;
 
   const formData = await request.formData();
   const parsed = parseFormData(formData, refundRequestSchema);

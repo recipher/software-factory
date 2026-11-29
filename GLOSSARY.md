@@ -52,7 +52,7 @@ The period after a Purchase during which a Refund Request can be made.
 _Avoid_: Cancel window, cancellation period
 
 **Refundable**:
-Describes a Purchase on which a Refund Request can be made: it is inside its Refund Window, not too much of the course has been watched or completed, and none of its Seats has been claimed.
+Describes a Purchase on which a Refund Request can be made: it is inside its Refund Window, its Buyer is still enrolled (unless it is a team Purchase), not too much of the course has been watched or completed, and none of its Seats has been claimed.
 _Avoid_: Cancellable, eligible for cancellation, cancellation offer
 
 **Admin**:

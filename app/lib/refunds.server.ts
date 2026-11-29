@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
   coupons,
+  enrollments,
   lessonProgress,
   lessons,
   modules,
@@ -50,6 +51,17 @@ export function hasClaimedSeat(purchaseId: number) {
     .get();
 
   return claimedSeat !== undefined;
+}
+
+/** A team Purchase is one that bought Seats rather than enrolling its Buyer. */
+function isTeamPurchase(purchaseId: number) {
+  const seat = db
+    .select({ id: coupons.id })
+    .from(coupons)
+    .where(eq(coupons.purchaseId, purchaseId))
+    .get();
+
+  return seat !== undefined;
 }
 
 export function getSecondsWatched(userId: number, lessonIds: number[]) {
@@ -114,40 +126,88 @@ function getCompletedLessonCount(userId: number, lessonIds: number[]) {
   return result?.count ?? 0;
 }
 
+export type NotRefundableReason =
+  | "not-enrolled"
+  | "not-bought"
+  | "already-requested"
+  | "outside-window"
+  | "completed-too-much"
+  | "watched-too-much"
+  | "seat-claimed";
+
+export type Refundability =
+  | {
+      refundable: true;
+      purchase: NonNullable<ReturnType<typeof getLatestPurchase>>;
+      amount: number;
+      lastDayInWindow: string;
+    }
+  | { refundable: false; reason: NotRefundableReason };
+
+function isEnrolled(userId: number, courseId: number) {
+  const enrollment = db
+    .select({ id: enrollments.id })
+    .from(enrollments)
+    .where(
+      and(eq(enrollments.userId, userId), eq(enrollments.courseId, courseId))
+    )
+    .get();
+
+  return enrollment !== undefined;
+}
+
+function notRefundable(reason: NotRefundableReason): Refundability {
+  return { refundable: false, reason };
+}
+
 /**
- * The Refund the Buyer can request on their latest Purchase, or null if that
- * Purchase is not Refundable.
+ * Whether the user's latest Purchase of the course is Refundable — the one
+ * place every Refundable rule is checked. When it is, also gives the Refund
+ * they can request.
  */
-export function getRefundOffer(userId: number, courseId: number) {
+export function checkRefundable(
+  userId: number,
+  courseId: number
+): Refundability {
   const purchase = getLatestPurchase(userId, courseId);
 
-  if (!purchase) return null;
-  if (getRequestedRefundRequest(purchase.id)) return null;
+  if (!purchase) return notRefundable("not-bought");
+  if (!isTeamPurchase(purchase.id) && !isEnrolled(userId, courseId)) {
+    return notRefundable("not-enrolled");
+  }
+  if (getRequestedRefundRequest(purchase.id)) {
+    return notRefundable("already-requested");
+  }
 
   const purchasedDay = calendarDay(new Date(purchase.createdAt));
   const lastDayInWindow = lastDayOfRefundWindow(purchase.createdAt);
   const today = calendarDay(new Date());
-  const isWithinRefundWindow =
-    today >= purchasedDay && today <= lastDayInWindow;
 
-  if (!isWithinRefundWindow) return null;
+  if (today < purchasedDay || today > lastDayInWindow) {
+    return notRefundable("outside-window");
+  }
 
   const lessonIds = getLessonIdsForCourse(courseId);
 
   if (lessonIds.length > 0) {
     const completedCount = getCompletedLessonCount(userId, lessonIds);
     if (completedCount / lessonIds.length >= REFUND_COMPLETION_LIMIT) {
-      return null;
+      return notRefundable("completed-too-much");
     }
   }
 
   if (getSecondsWatched(userId, lessonIds) >= REFUND_WATCH_LIMIT_SECONDS) {
-    return null;
+    return notRefundable("watched-too-much");
   }
 
-  if (hasClaimedSeat(purchase.id)) return null;
+  if (hasClaimedSeat(purchase.id)) return notRefundable("seat-claimed");
 
   // A Refund is always the amount paid for the Purchase, never the course's
   // current list price.
-  return { amount: purchase.amountPaid, lastDayInWindow };
+  return {
+    refundable: true,
+    purchase,
+    amount: purchase.amountPaid,
+    lastDayInWindow,
+  };
 }

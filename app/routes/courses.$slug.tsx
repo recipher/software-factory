@@ -51,7 +51,7 @@ import {
 } from "~/lib/ppp";
 import { parseFormData } from "~/lib/validation";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
-import { getRefundOffer } from "~/lib/refunds.server";
+import { checkRefundable } from "~/lib/refunds.server";
 import { StarRating, StarRatingInput } from "~/components/star-rating";
 
 function getCourseBySlug(slug: string) {
@@ -401,7 +401,13 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     enrolled = isUserEnrolled(currentUserId, course.id);
 
     if (enrolled) {
-      refundOffer = getRefundOffer(currentUserId, course.id);
+      const refundability = checkRefundable(currentUserId, course.id);
+      if (refundability.refundable) {
+        refundOffer = {
+          amount: refundability.amount,
+          lastDayInWindow: refundability.lastDayInWindow,
+        };
+      }
 
       progress = calculateProgress(currentUserId, course.id, false);
 
