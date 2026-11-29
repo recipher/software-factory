@@ -21,7 +21,7 @@ import {
 import { AlertTriangle } from "lucide-react";
 import { data, isRouteErrorResponse, Link } from "react-router";
 import { db } from "~/db";
-import { and, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { formatPrice } from "~/lib/utils";
 
 const settingsSchema = z.object({
@@ -55,24 +55,23 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw data("User not found.", { status: 404 });
   }
 
-  const requestedRefundRequests = db
+  const buyersRefundRequests = db
     .select({
       id: refundRequests.id,
+      status: refundRequests.status,
       courseTitle: courses.title,
       courseSlug: courses.slug,
       amountPaid: purchases.amountPaid,
+      amountRefunded: refundRequests.amountRefunded,
       reason: refundRequests.reason,
       requestedAt: refundRequests.requestedAt,
+      resolvedAt: refundRequests.resolvedAt,
     })
     .from(refundRequests)
     .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
     .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(
-      and(
-        eq(purchases.userId, currentUserId),
-        eq(refundRequests.status, RefundRequestStatus.Requested)
-      )
-    )
+    .where(eq(purchases.userId, currentUserId))
+    .orderBy(desc(refundRequests.requestedAt))
     .all();
 
   return {
@@ -83,7 +82,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       bio: currentUser.bio,
       role: currentUser.role,
     },
-    requestedRefundRequests,
+    refundRequests: buyersRefundRequests,
   };
 }
 
@@ -121,8 +120,78 @@ export async function action({ request }: Route.ActionArgs) {
   return { success: true };
 }
 
+type BuyersRefundRequest =
+  Route.ComponentProps["loaderData"]["refundRequests"][number];
+
+function waitingSummary(requestedCount: number) {
+  if (requestedCount === 0) return "None of your refund requests is waiting for an admin.";
+  if (requestedCount === 1) return "One refund request is waiting for an admin.";
+  return `${requestedCount} refund requests are waiting for an admin.`;
+}
+
+const statusBadges: Record<RefundRequestStatus, { label: string; className: string }> = {
+  [RefundRequestStatus.Requested]: {
+    label: "Requested",
+    className:
+      "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
+  },
+  [RefundRequestStatus.Approved]: {
+    label: "Approved",
+    className:
+      "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300",
+  },
+  [RefundRequestStatus.Declined]: {
+    label: "Declined",
+    className: "bg-muted text-muted-foreground",
+  },
+};
+
+function RefundRequestStatusBadge({ status }: { status: RefundRequestStatus }) {
+  const badge = statusBadges[status];
+  return (
+    <span
+      className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${badge.className}`}
+    >
+      {badge.label}
+    </span>
+  );
+}
+
+/** What a decided Refund Request means for the Buyer. Read-only. */
+function RefundRequestOutcome({
+  refundRequest,
+}: {
+  refundRequest: BuyersRefundRequest;
+}) {
+  if (refundRequest.status === RefundRequestStatus.Approved) {
+    return (
+      <p className="mt-2 text-sm text-muted-foreground">
+        Refunded {formatPrice(refundRequest.amountRefunded ?? refundRequest.amountPaid)}.
+        Your access from this purchase has ended.
+      </p>
+    );
+  }
+
+  if (refundRequest.status === RefundRequestStatus.Declined) {
+    return (
+      <p className="mt-2 text-sm text-muted-foreground">
+        No refund was made. You can ask again from the{" "}
+        <Link
+          to={`/courses/${refundRequest.courseSlug}`}
+          className="underline hover:text-foreground"
+        >
+          course page
+        </Link>{" "}
+        while your purchase can still be refunded.
+      </p>
+    );
+  }
+
+  return null;
+}
+
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { user, requestedRefundRequests } = loaderData;
+  const { user, refundRequests } = loaderData;
   const fetcher = useFetcher();
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -209,18 +278,21 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         </CardContent>
       </Card>
 
-      {requestedRefundRequests.length > 0 && (
+      {refundRequests.length > 0 && (
         <Card className="mt-8 max-w-md">
           <CardHeader>
             <h2 className="text-lg font-semibold">Refund requests</h2>
             <p className="text-sm text-muted-foreground">
-              {requestedRefundRequests.length === 1
-                ? "One refund request is waiting for an admin."
-                : `${requestedRefundRequests.length} refund requests are waiting for an admin.`}
+              {waitingSummary(
+                refundRequests.filter(
+                  (refundRequest) =>
+                    refundRequest.status === RefundRequestStatus.Requested
+                ).length
+              )}
             </p>
           </CardHeader>
           <CardContent className="space-y-4">
-            {requestedRefundRequests.map((refundRequest) => (
+            {refundRequests.map((refundRequest) => (
               <div key={refundRequest.id} className="rounded-md border p-3">
                 <div className="flex items-start justify-between gap-3">
                   <Link
@@ -229,15 +301,16 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
                   >
                     {refundRequest.courseTitle}
                   </Link>
-                  <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
-                    Requested
-                  </span>
+                  <RefundRequestStatusBadge status={refundRequest.status} />
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {formatPrice(refundRequest.amountPaid)} · requested{" "}
                   {new Date(refundRequest.requestedAt).toLocaleDateString()}
+                  {refundRequest.resolvedAt &&
+                    ` · decided ${new Date(refundRequest.resolvedAt).toLocaleDateString()}`}
                 </p>
                 <p className="mt-2 text-sm">{refundRequest.reason}</p>
+                <RefundRequestOutcome refundRequest={refundRequest} />
               </div>
             ))}
           </CardContent>

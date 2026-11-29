@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import { data, isRouteErrorResponse, Link, useFetcher } from "react-router";
 import { toast } from "sonner";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import type { Route } from "./+types/admin.refunds";
 import { db } from "~/db";
 import {
@@ -17,12 +18,18 @@ import { requireUserId } from "~/lib/access.server";
 import {
   approveRefundRequest,
   declineRefundRequest,
+  getRefundProgress,
+  REFUND_WATCH_LIMIT_SECONDS,
 } from "~/lib/refunds.server";
 import { parseFormData } from "~/lib/validation";
-import { formatPrice } from "~/lib/utils";
+import { cn, formatDuration, formatPrice } from "~/lib/utils";
 import { Card, CardContent } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { AlertTriangle, ReceiptText } from "lucide-react";
+
+const statusFilterSchema = z.object({
+  status: z.nativeEnum(RefundRequestStatus).default(RefundRequestStatus.Requested),
+});
 
 const decisionSchema = z.object({
   intent: z.enum(["approve", "decline"]),
@@ -40,14 +47,26 @@ async function requireAdmin(request: Request) {
   return user;
 }
 
-/** Refund Requests with the Buyer, course and Purchase they belong to. */
+/** The Admin who decided a Refund Request, as distinct from its Buyer. */
+const deciders = alias(users, "deciders");
+
+/**
+ * Refund Requests with the Buyer, course and Purchase they belong to, and the
+ * Admin who decided them, if one has.
+ */
 function refundRequestsWithPurchase() {
   return db
     .select({
       id: refundRequests.id,
       reason: refundRequests.reason,
+      status: refundRequests.status,
       requestedAt: refundRequests.requestedAt,
+      resolvedAt: refundRequests.resolvedAt,
+      resolvedByName: deciders.name,
       amountPaid: purchases.amountPaid,
+      purchasedAt: purchases.createdAt,
+      buyerId: purchases.userId,
+      courseId: purchases.courseId,
       buyerName: users.name,
       buyerEmail: users.email,
       courseTitle: courses.title,
@@ -55,7 +74,8 @@ function refundRequestsWithPurchase() {
     .from(refundRequests)
     .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
     .innerJoin(users, eq(purchases.userId, users.id))
-    .innerJoin(courses, eq(purchases.courseId, courses.id));
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .leftJoin(deciders, eq(refundRequests.resolvedByUserId, deciders.id));
 }
 
 type DecidedRefundRequest = {
@@ -100,6 +120,34 @@ function buildRefundDecisionEmail(
   };
 }
 
+/**
+ * The refusal for a decision on a Refund Request that is no longer Requested,
+ * naming the Admin who got there first and what they decided.
+ */
+function alreadyDecided(refundRequestId: number) {
+  const refundRequest = refundRequestsWithPurchase()
+    .where(eq(refundRequests.id, refundRequestId))
+    .get();
+
+  if (!refundRequest) {
+    return data("Refund request not found.", { status: 404 });
+  }
+
+  if (refundRequest.status === RefundRequestStatus.Requested) {
+    return data("This refund request could not be decided. Try again.", {
+      status: 409,
+    });
+  }
+
+  const decider = refundRequest.resolvedByName ?? "Another admin";
+
+  // The status values read as past-tense verbs: "approved", "declined".
+  return data(
+    `${decider} already ${refundRequest.status} this refund request.`,
+    { status: 409 }
+  );
+}
+
 export function meta() {
   return [
     { title: "Refund Requests — Cadence" },
@@ -110,12 +158,33 @@ export function meta() {
 export async function loader({ request }: Route.LoaderArgs) {
   await requireAdmin(request);
 
-  const requestedRefundRequests = refundRequestsWithPurchase()
-    .where(eq(refundRequests.status, RefundRequestStatus.Requested))
-    .orderBy(refundRequests.requestedAt)
-    .all();
+  const searchParams = Object.fromEntries(new URL(request.url).searchParams);
+  const parsed = statusFilterSchema.safeParse(searchParams);
+  if (!parsed.success) {
+    throw data("Unknown refund request status.", { status: 400 });
+  }
+  const { status } = parsed.data;
 
-  return { refundRequests: requestedRefundRequests };
+  // Requested ones wait oldest first; decided ones show the latest decision first.
+  const order =
+    status === RefundRequestStatus.Requested
+      ? refundRequests.requestedAt
+      : desc(refundRequests.resolvedAt);
+
+  const listed = refundRequestsWithPurchase()
+    .where(eq(refundRequests.status, status))
+    .orderBy(order)
+    .all()
+    .map((refundRequest) => ({
+      ...refundRequest,
+      progress: getRefundProgress(refundRequest.buyerId, refundRequest.courseId),
+    }));
+
+  return {
+    status,
+    refundRequests: listed,
+    watchLimitSeconds: REFUND_WATCH_LIMIT_SECONDS,
+  };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -133,9 +202,7 @@ export async function action({ request }: Route.ActionArgs) {
       : declineRefundRequest(refundRequestId, admin.id);
 
   if (!decided) {
-    throw data("This refund request has already been decided.", {
-      status: 409,
-    });
+    throw alreadyDecided(refundRequestId);
   }
 
   const refundRequest = refundRequestsWithPurchase()
@@ -159,9 +226,66 @@ export async function action({ request }: Route.ActionArgs) {
 
 type RefundRequestRow = Route.ComponentProps["loaderData"]["refundRequests"][number];
 
-function RefundRequestCard({ refundRequest }: { refundRequest: RefundRequestRow }) {
+const statusTabs = [
+  { status: RefundRequestStatus.Requested, label: "Requested" },
+  { status: RefundRequestStatus.Approved, label: "Approved" },
+  { status: RefundRequestStatus.Declined, label: "Declined" },
+];
+
+const emptyMessages: Record<RefundRequestStatus, string> = {
+  [RefundRequestStatus.Requested]: "No refund requests are waiting for a decision.",
+  [RefundRequestStatus.Approved]: "No refund requests have been approved yet.",
+  [RefundRequestStatus.Declined]: "No refund requests have been declined yet.",
+};
+
+function formatWatched(seconds: number) {
+  return formatDuration(Math.floor(seconds / 60), true, false, false);
+}
+
+function overLimitWarning(progress: RefundRequestRow["progress"]) {
+  const limitsReached = [
+    progress.completedTooMuch && "completed too much of the course",
+    progress.watchedTooMuch && "watched over the limit",
+  ].filter(Boolean);
+  return `The buyer has now ${limitsReached.join(" and ")}.`;
+}
+
+function RefundProgress({
+  progress,
+  watchLimitSeconds,
+  warn,
+}: {
+  progress: RefundRequestRow["progress"];
+  watchLimitSeconds: number;
+  warn: boolean;
+}) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        {progress.lessonsCompleted} of {progress.lessonCount} lessons completed
+        · {formatWatched(progress.secondsWatched)} of{" "}
+        {formatWatched(watchLimitSeconds)} watched
+      </p>
+      {warn && progress.overLimit && (
+        <p className="flex items-center gap-2 rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+          <AlertTriangle className="size-4 shrink-0" />
+          {overLimitWarning(progress)} You can still approve.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function RefundRequestCard({
+  refundRequest,
+  watchLimitSeconds,
+}: {
+  refundRequest: RefundRequestRow;
+  watchLimitSeconds: number;
+}) {
   const fetcher = useFetcher<typeof action>();
   const busy = fetcher.state !== "idle";
+  const requested = refundRequest.status === RefundRequestStatus.Requested;
 
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data?.message) {
@@ -187,31 +311,48 @@ function RefundRequestCard({ refundRequest }: { refundRequest: RefundRequestRow 
             </p>
           </div>
           <p className="text-sm text-muted-foreground">
-            {formatPrice(refundRequest.amountPaid)} · requested{" "}
-            {new Date(refundRequest.requestedAt).toLocaleDateString()}
+            {formatPrice(refundRequest.amountPaid)} · purchased{" "}
+            {new Date(refundRequest.purchasedAt).toLocaleDateString()} ·
+            requested {new Date(refundRequest.requestedAt).toLocaleDateString()}
           </p>
         </div>
+        <RefundProgress
+          progress={refundRequest.progress}
+          watchLimitSeconds={watchLimitSeconds}
+          warn={requested}
+        />
         <p className="whitespace-pre-line text-sm">{refundRequest.reason}</p>
-        <div className="flex gap-2">
-          <Button size="sm" disabled={busy} onClick={() => decide("approve")}>
-            Approve
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => decide("decline")}
-          >
-            Decline
-          </Button>
-        </div>
+        {requested ? (
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy} onClick={() => decide("approve")}>
+              Approve
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => decide("decline")}
+            >
+              Decline
+            </Button>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {refundRequest.status === RefundRequestStatus.Approved
+              ? "Approved"
+              : "Declined"}{" "}
+            by {refundRequest.resolvedByName ?? "an admin"}
+            {refundRequest.resolvedAt &&
+              ` on ${new Date(refundRequest.resolvedAt).toLocaleString()}`}
+          </p>
+        )}
       </CardContent>
     </Card>
   );
 }
 
 export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
-  const { refundRequests } = loaderData;
+  const { status, refundRequests, watchLimitSeconds } = loaderData;
 
   return (
     <div className="mx-auto max-w-4xl p-6 lg:p-8">
@@ -231,13 +372,33 @@ export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
         </p>
       </div>
 
+      <nav className="mb-6 flex gap-2" aria-label="Refund request status">
+        {statusTabs.map((tab) => (
+          <Link
+            key={tab.status}
+            to={
+              tab.status === RefundRequestStatus.Requested
+                ? "/admin/refunds"
+                : `/admin/refunds?status=${tab.status}`
+            }
+            aria-current={tab.status === status ? "page" : undefined}
+            className={cn(
+              "rounded-full px-3 py-1 text-sm",
+              tab.status === status
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            )}
+          >
+            {tab.label}
+          </Link>
+        ))}
+      </nav>
+
       {refundRequests.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center">
             <ReceiptText className="mx-auto mb-3 size-8 text-muted-foreground/50" />
-            <p className="text-muted-foreground">
-              No refund requests are waiting for a decision.
-            </p>
+            <p className="text-muted-foreground">{emptyMessages[status]}</p>
           </CardContent>
         </Card>
       ) : (
@@ -246,6 +407,7 @@ export default function AdminRefunds({ loaderData }: Route.ComponentProps) {
             <RefundRequestCard
               key={refundRequest.id}
               refundRequest={refundRequest}
+              watchLimitSeconds={watchLimitSeconds}
             />
           ))}
         </div>

@@ -126,6 +126,31 @@ function getCompletedLessonCount(userId: number, lessonIds: number[]) {
   return result?.count ?? 0;
 }
 
+/**
+ * How far a user has got through a course, measured against the Refundable
+ * limits. Counts all their watching and completion of the course, whichever
+ * Purchase it happened under (ADR-0003).
+ */
+export function getRefundProgress(userId: number, courseId: number) {
+  const lessonIds = getLessonIdsForCourse(courseId);
+  const lessonsCompleted = getCompletedLessonCount(userId, lessonIds);
+  const secondsWatched = getSecondsWatched(userId, lessonIds);
+
+  const completedTooMuch =
+    lessonIds.length > 0 &&
+    lessonsCompleted / lessonIds.length >= REFUND_COMPLETION_LIMIT;
+  const watchedTooMuch = secondsWatched >= REFUND_WATCH_LIMIT_SECONDS;
+
+  return {
+    lessonsCompleted,
+    lessonCount: lessonIds.length,
+    secondsWatched,
+    completedTooMuch,
+    watchedTooMuch,
+    overLimit: completedTooMuch || watchedTooMuch,
+  };
+}
+
 export type NotRefundableReason =
   | "not-enrolled"
   | "not-bought"
@@ -187,18 +212,9 @@ export function checkRefundable(
     return notRefundable("outside-window");
   }
 
-  const lessonIds = getLessonIdsForCourse(courseId);
-
-  if (lessonIds.length > 0) {
-    const completedCount = getCompletedLessonCount(userId, lessonIds);
-    if (completedCount / lessonIds.length >= REFUND_COMPLETION_LIMIT) {
-      return notRefundable("completed-too-much");
-    }
-  }
-
-  if (getSecondsWatched(userId, lessonIds) >= REFUND_WATCH_LIMIT_SECONDS) {
-    return notRefundable("watched-too-much");
-  }
+  const progress = getRefundProgress(userId, courseId);
+  if (progress.completedTooMuch) return notRefundable("completed-too-much");
+  if (progress.watchedTooMuch) return notRefundable("watched-too-much");
 
   if (hasClaimedSeat(purchase.id)) return notRefundable("seat-claimed");
 
