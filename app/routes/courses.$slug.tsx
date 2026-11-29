@@ -48,20 +48,10 @@ import { resolveCountry } from "~/lib/country.server";
 import {
   calculatePppPrice,
   getCountryTierInfo,
-  getDiscountForCountry,
 } from "~/lib/ppp";
 import { parseFormData } from "~/lib/validation";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
-import {
-  REFUND_COMPLETION_LIMIT,
-  REFUND_WATCH_LIMIT_SECONDS,
-  calendarDay,
-  getLatestPurchase,
-  getRequestedRefundRequest,
-  getSecondsWatched,
-  hasClaimedSeat,
-  lastDayOfRefundWindow,
-} from "~/lib/refunds.server";
+import { getRefundOffer } from "~/lib/refunds.server";
 import { StarRating, StarRatingInput } from "~/components/star-rating";
 
 function getCourseBySlug(slug: string) {
@@ -373,65 +363,6 @@ function rateCourse(userId: number, courseId: number, rating: number) {
     .get();
 }
 
-function getCompletedLessonCount(userId: number, lessonIds: number[]) {
-  if (lessonIds.length === 0) return 0;
-
-  const result = db
-    .select({ count: sql<number>`count(*)` })
-    .from(lessonProgress)
-    .where(
-      and(
-        eq(lessonProgress.userId, userId),
-        eq(lessonProgress.status, LessonProgressStatus.Completed),
-        inArray(lessonProgress.lessonId, lessonIds)
-      )
-    )
-    .get();
-
-  return result?.count ?? 0;
-}
-
-/**
- * The Refund the Buyer can request on their latest Purchase, or null if that
- * Purchase is not Refundable.
- */
-function getRefundOffer(userId: number, course: { id: number; price: number }) {
-  const purchase = getLatestPurchase(userId, course.id);
-
-  if (!purchase) return null;
-  if (getRequestedRefundRequest(purchase.id)) return null;
-
-  const purchasedDay = calendarDay(new Date(purchase.createdAt));
-  const lastDayInWindow = lastDayOfRefundWindow(purchase.createdAt);
-  const today = calendarDay(new Date());
-  const isWithinRefundWindow =
-    today >= purchasedDay && today <= lastDayInWindow;
-
-  if (!isWithinRefundWindow) return null;
-
-  const lessonIds = getCourseLessonIds(course.id);
-
-  if (lessonIds.length > 0) {
-    const completedCount = getCompletedLessonCount(userId, lessonIds);
-    if (completedCount / lessonIds.length >= REFUND_COMPLETION_LIMIT) {
-      return null;
-    }
-  }
-
-  if (getSecondsWatched(userId, lessonIds) >= REFUND_WATCH_LIMIT_SECONDS) {
-    return null;
-  }
-
-  if (hasClaimedSeat(purchase.id)) return null;
-
-  // A purchasing-power price is refunded at the price that was paid, not at
-  // the list price of the course.
-  const pppDiscount = getDiscountForCountry(purchase.country);
-  const amount = pppDiscount > 0 ? purchase.amountPaid : course.price;
-
-  return { amount, lastDayInWindow };
-}
-
 const ratingSchema = z.object({
   rating: z.coerce.number().int().min(MIN_RATING).max(MAX_RATING),
 });
@@ -470,10 +401,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     enrolled = isUserEnrolled(currentUserId, course.id);
 
     if (enrolled) {
-      refundOffer = getRefundOffer(currentUserId, {
-        id: course.id,
-        price: courseWithDetails.price,
-      });
+      refundOffer = getRefundOffer(currentUserId, course.id);
 
       progress = calculateProgress(currentUserId, course.id, false);
 

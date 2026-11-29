@@ -5,21 +5,19 @@ import { getCurrentUserId } from "~/lib/session";
 import { db } from "~/db";
 import {
   courses,
-  lessons,
-  modules,
   refunds,
   users,
   RefundStatus,
 } from "~/db/schema";
 import { eq } from "drizzle-orm";
 import { parseFormData, parseParams } from "~/lib/validation";
-import { getDiscountForCountry } from "~/lib/ppp";
 import { formatPrice } from "~/lib/utils";
 import {
   REFUND_WATCH_LIMIT_SECONDS,
   REFUND_WINDOW_DAYS,
   calendarDay,
   getLatestPurchase,
+  getLessonIdsForCourse,
   getRequestedRefundRequest,
   getSecondsWatched,
   hasClaimedSeat,
@@ -40,17 +38,6 @@ const refundRequestSchema = z.object({
 
 function getCourseBySlug(slug: string) {
   return db.select().from(courses).where(eq(courses.slug, slug)).get();
-}
-
-function getLessonIdsForCourse(courseId: number): number[] {
-  const rows = db
-    .select({ id: lessons.id })
-    .from(lessons)
-    .innerJoin(modules, eq(lessons.moduleId, modules.id))
-    .where(eq(modules.courseId, courseId))
-    .all();
-
-  return rows.map((row) => row.id);
 }
 
 /**
@@ -143,10 +130,8 @@ export async function action({ params, request }: Route.ActionArgs) {
     });
   }
 
-  // A purchase made at a purchasing-power price is refunded at that price,
-  // not at the list price of the course.
-  const pppDiscount = getDiscountForCountry(purchase.country);
-  const refundAmount = pppDiscount > 0 ? purchase.amountPaid : course.price;
+  // A Refund is always the amount paid for the Purchase.
+  const refundAmount = purchase.amountPaid;
 
   const formData = await request.formData();
   const parsed = parseFormData(formData, refundRequestSchema);
