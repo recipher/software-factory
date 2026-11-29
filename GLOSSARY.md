@@ -1,6 +1,6 @@
 # Cadence
 
-An online course platform where Buyers pay for courses and Learners take them. This glossary currently covers buying a course and getting money back for it.
+An online course platform where Buyers pay for courses and Learners take them. This glossary currently covers buying a course, getting money back for it, discussing lessons, and telling users about what happened.
 
 ## Language
 
@@ -58,3 +58,23 @@ _Avoid_: Cancellable, eligible for cancellation, cancellation offer
 **Admin**:
 The user who approves or declines Refund Requests.
 _Avoid_: Our team, someone, the instructor
+
+### Discussion
+
+**Comment**:
+A post on a lesson by a Learner or staff, either top-level or a Reply.
+_Avoid_: Post, message
+
+**Question**:
+A top-level Comment from someone who isn't staff, waiting for the course's Instructor or an Admin to reply.
+_Avoid_: Quiz Question (a different thing), query, ticket
+
+**Reply**:
+A Comment answering a top-level Comment. Replies are one level deep.
+_Avoid_: Response
+
+### Notifications
+
+**Notification**:
+A message Cadence sends a user about something that happened that concerns them, shown inside Cadence.
+_Avoid_: Alert, message, activity
