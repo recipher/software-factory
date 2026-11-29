@@ -1,0 +1,60 @@
+# Cadence
+
+An online course platform where Buyers pay for courses and Learners take them. This glossary currently covers buying a course and getting money back for it.
+
+## Language
+
+### Buying
+
+**Buyer**:
+The user who made a Purchase.
+_Avoid_: Customer, purchaser, student
+
+**Learner**:
+A user who is enrolled in a course.
+_Avoid_: Student, customer
+
+**Purchase**:
+A single payment by a Buyer for a course, covering one or more Seats.
+_Avoid_: Order, enrollment (for the act of buying)
+
+**Seat**:
+One person's place in a course, bought as part of a team Purchase and claimed with a coupon code.
+_Avoid_: Licence
+
+**Enrollment**:
+A Learner's access to a course.
+_Avoid_: Purchase (for the access itself)
+
+### Refunds
+
+**Refund**:
+The full amount paid for a Purchase, returned to its Buyer, which also ends the access that the Purchase granted. A Refund always covers the whole Purchase.
+_Avoid_: Cancellation, cancel a purchase, reversal, chargeback, money back
+
+**Refund Request**:
+A Buyer's request for a Refund on a Purchase, which an Admin approves or declines. After a decline the Buyer may make another one while the Purchase is still Refundable, but a Purchase has at most one Requested Refund Request at a time.
+_Avoid_: Cancellation, reversal request, chargeback
+
+**Requested**:
+The status of a Refund Request that no Admin has decided yet.
+_Avoid_: Pending, open, raised
+
+**Approved**:
+The status of a Refund Request that an Admin has accepted, so the Refund is given.
+
+**Declined**:
+The status of a Refund Request that an Admin has turned down, so no Refund is given.
+_Avoid_: Rejected, denied
+
+**Refund Window**:
+The period after a Purchase during which a Refund Request can be made.
+_Avoid_: Cancel window, cancellation period
+
+**Refundable**:
+Describes a Purchase on which a Refund Request can be made: it is inside its Refund Window, its Buyer is still enrolled (unless it is a team Purchase), not too much of the course has been watched or completed, and none of its Seats has been claimed.
+_Avoid_: Cancellable, eligible for cancellation, cancellation offer
+
+**Admin**:
+The user who approves or declines Refund Requests.
+_Avoid_: Our team, someone, the instructor

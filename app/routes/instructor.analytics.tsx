@@ -38,6 +38,7 @@ import {
 } from "~/db/schema";
 import { splitRevenue, type AnalyticsRange } from "~/lib/analytics";
 import { getDiscountForCountry } from "~/lib/ppp";
+import { notRefunded } from "~/lib/refunds.server";
 import {
   ANALYTICS_RANGES,
   PLATFORM_FEE_PERCENT,
@@ -217,8 +218,9 @@ function scopeOn(
   return conditions.length > 0 ? and(...conditions) : undefined;
 }
 
+/** Purchases in range, less the refunded ones — a Refund is not revenue. */
 function purchaseScope(instructorId: number | null, range: AnalyticsRange) {
-  return scopeOn(purchases.createdAt, instructorId, range);
+  return and(scopeOn(purchases.createdAt, instructorId, range), notRefunded());
 }
 
 function sinceRange(dateColumn: SQLiteColumn, range: AnalyticsRange) {
@@ -263,6 +265,7 @@ function getStudentRevenue(
       and(
         inArray(purchases.userId, studentIds),
         notExists(mintedSeats),
+        notRefunded(),
         ownedBy(instructorId)
       )
     )
@@ -287,7 +290,11 @@ function getStudentRevenue(
     .innerJoin(courses, eq(purchases.courseId, courses.id))
     .innerJoin(seatCounts, eq(seatCounts.purchaseId, coupons.purchaseId))
     .where(
-      and(inArray(coupons.redeemedByUserId, studentIds), ownedBy(instructorId))
+      and(
+        inArray(coupons.redeemedByUserId, studentIds),
+        notRefunded(),
+        ownedBy(instructorId)
+      )
     )
     .groupBy(coupons.redeemedByUserId)
     .all();
@@ -743,7 +750,8 @@ function getCourseRevenueByCountry(
     .where(
       and(
         eq(purchases.courseId, courseId),
-        sinceRange(purchases.createdAt, range)
+        sinceRange(purchases.createdAt, range),
+        notRefunded()
       )
     )
     .groupBy(purchases.country)
