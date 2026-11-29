@@ -11,60 +11,65 @@ vi.mock("~/db", () => ({
   },
 }));
 
-import { checkRefundable } from "./refunds.server";
+import {
+  approveRefundRequest,
+  checkRefundable,
+  declineRefundRequest,
+  notRefunded,
+} from "./refunds.server";
+
+let buyerId: number;
+let courseId: number;
+
+beforeEach(() => {
+  testDb = createTestDb();
+  const base = seedBaseData(testDb);
+  buyerId = base.user.id;
+  courseId = base.course.id;
+});
+
+function enroll() {
+  testDb.insert(schema.enrollments).values({ userId: buyerId, courseId }).run();
+}
+
+function buy(amountPaid: number, country: string | null = "US") {
+  enroll();
+  return testDb
+    .insert(schema.purchases)
+    .values({ userId: buyerId, courseId, amountPaid, country })
+    .returning()
+    .get();
+}
+
+// A team Purchase does not enroll its Buyer: each Seat is claimed with a
+// coupon code instead.
+function buyForTeam(amountPaid: number, seats: number) {
+  const purchase = testDb
+    .insert(schema.purchases)
+    .values({ userId: buyerId, courseId, amountPaid, country: "US" })
+    .returning()
+    .get();
+  const team = testDb.insert(schema.teams).values({}).returning().get();
+  for (let seat = 1; seat <= seats; seat++) {
+    testDb
+      .insert(schema.coupons)
+      .values({
+        teamId: team.id,
+        courseId,
+        code: `SEAT-${purchase.id}-${seat}`,
+        purchaseId: purchase.id,
+      })
+      .run();
+  }
+  return purchase;
+}
+
+function amountOffered() {
+  const result = checkRefundable(buyerId, courseId);
+  return result.refundable ? result.amount : undefined;
+}
 
 describe("checkRefundable", () => {
-  let buyerId: number;
-  let courseId: number;
-
-  beforeEach(() => {
-    testDb = createTestDb();
-    const base = seedBaseData(testDb);
-    buyerId = base.user.id;
-    courseId = base.course.id;
-  });
-
-  function enroll() {
-    testDb.insert(schema.enrollments).values({ userId: buyerId, courseId }).run();
-  }
-
-  function buy(amountPaid: number, country: string | null = "US") {
-    enroll();
-    return testDb
-      .insert(schema.purchases)
-      .values({ userId: buyerId, courseId, amountPaid, country })
-      .returning()
-      .get();
-  }
-
-  // A team Purchase does not enroll its Buyer: each Seat is claimed with a
-  // coupon code instead.
-  function buyForTeam(amountPaid: number, seats: number) {
-    const purchase = testDb
-      .insert(schema.purchases)
-      .values({ userId: buyerId, courseId, amountPaid, country: "US" })
-      .returning()
-      .get();
-    const team = testDb.insert(schema.teams).values({}).returning().get();
-    for (let seat = 1; seat <= seats; seat++) {
-      testDb
-        .insert(schema.coupons)
-        .values({
-          teamId: team.id,
-          courseId,
-          code: `SEAT-${seat}`,
-          purchaseId: purchase.id,
-        })
-        .run();
-    }
-    return purchase;
-  }
-
-  function amountOffered() {
-    const result = checkRefundable(buyerId, courseId);
-    return result.refundable ? result.amount : undefined;
-  }
-
   it("offers the amount the Buyer paid, not the course's list price", () => {
     buy(7900);
     testDb
@@ -150,5 +155,140 @@ describe("checkRefundable", () => {
       refundable: false,
       reason: "outside-window",
     });
+  });
+});
+
+function makeAdmin() {
+  return testDb
+    .insert(schema.users)
+    .values({
+      name: "Test Admin",
+      email: "admin@example.com",
+      role: schema.UserRole.Admin,
+    })
+    .returning()
+    .get();
+}
+
+function enrollmentsOfBuyer() {
+  return testDb
+    .select()
+    .from(schema.enrollments)
+    .where(eq(schema.enrollments.userId, buyerId))
+    .all();
+}
+
+function requestRefund(purchaseId: number) {
+  return testDb
+    .insert(schema.refunds)
+    .values({ purchaseId, reason: "It was not what I expected." })
+    .returning()
+    .get();
+}
+
+describe("approveRefundRequest", () => {
+  it("records the Refund of the amount paid, and which Admin approved it", () => {
+    const purchase = buy(7900);
+    const admin = makeAdmin();
+    const refundRequest = requestRefund(purchase.id);
+
+    const approved = approveRefundRequest(refundRequest.id, admin.id);
+
+    expect(approved).toMatchObject({
+      status: schema.RefundStatus.Approved,
+      amountRefunded: 7900,
+      resolvedByUserId: admin.id,
+    });
+    expect(approved?.resolvedAt).toEqual(expect.any(String));
+  });
+
+  it("ends the Buyer's Enrollment in the course", () => {
+    const purchase = buy(7900);
+    const refundRequest = requestRefund(purchase.id);
+
+    approveRefundRequest(refundRequest.id, makeAdmin().id);
+
+    expect(enrollmentsOfBuyer()).toEqual([]);
+  });
+
+  it("withdraws the unclaimed Seats of a team Purchase, so their codes no longer work", () => {
+    const purchase = buyForTeam(23700, 3);
+    const refundRequest = requestRefund(purchase.id);
+
+    approveRefundRequest(refundRequest.id, makeAdmin().id);
+
+    expect(testDb.select().from(schema.coupons).all()).toEqual([]);
+  });
+
+  it("leaves a team Purchase's Buyer enrolled, since that Purchase never enrolled them", () => {
+    const purchase = buyForTeam(23700, 3);
+    enroll();
+    const refundRequest = requestRefund(purchase.id);
+
+    approveRefundRequest(refundRequest.id, makeAdmin().id);
+
+    expect(enrollmentsOfBuyer()).toHaveLength(1);
+  });
+});
+
+describe("a Refund Request that an Admin has already decided", () => {
+  it("cannot be approved after it was declined", () => {
+    const purchase = buy(7900);
+    const admin = makeAdmin();
+    const refundRequest = requestRefund(purchase.id);
+    declineRefundRequest(refundRequest.id, admin.id);
+
+    expect(approveRefundRequest(refundRequest.id, admin.id)).toBeUndefined();
+    expect(enrollmentsOfBuyer()).toHaveLength(1);
+  });
+
+  it("cannot be declined after it was approved", () => {
+    const purchase = buy(7900);
+    const admin = makeAdmin();
+    const refundRequest = requestRefund(purchase.id);
+    approveRefundRequest(refundRequest.id, admin.id);
+
+    expect(declineRefundRequest(refundRequest.id, admin.id)).toBeUndefined();
+  });
+});
+
+describe("declineRefundRequest", () => {
+  it("records which Admin declined it, refunds nothing, and leaves the Purchase Refundable", () => {
+    const purchase = buy(7900);
+    const admin = makeAdmin();
+    const refundRequest = requestRefund(purchase.id);
+
+    const declined = declineRefundRequest(refundRequest.id, admin.id);
+
+    expect(declined).toMatchObject({
+      status: schema.RefundStatus.Declined,
+      amountRefunded: null,
+      resolvedByUserId: admin.id,
+    });
+    expect(declined?.resolvedAt).toEqual(expect.any(String));
+    expect(checkRefundable(buyerId, courseId).refundable).toBe(true);
+  });
+});
+
+describe("notRefunded", () => {
+  function revenue() {
+    return testDb
+      .select({ amountPaid: schema.purchases.amountPaid })
+      .from(schema.purchases)
+      .where(notRefunded())
+      .all()
+      .map((row) => row.amountPaid);
+  }
+
+  it("leaves out a Purchase whose Refund Request was Approved, and keeps one still Requested or Declined", () => {
+    const admin = makeAdmin();
+    const refunded = buy(7900);
+    approveRefundRequest(requestRefund(refunded.id).id, admin.id);
+    const declined = buyForTeam(23700, 3);
+    declineRefundRequest(requestRefund(declined.id).id, admin.id);
+    const requested = buyForTeam(4900, 1);
+    requestRefund(requested.id);
+
+    expect(revenue().sort((a, b) => a - b)).toEqual([4900, 23700]);
   });
 });

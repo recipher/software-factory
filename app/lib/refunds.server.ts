@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
   coupons,
@@ -210,4 +210,105 @@ export function checkRefundable(
     amount: purchase.amountPaid,
     lastDayInWindow,
   };
+}
+
+/** Only a Refund Request that no Admin has decided yet can be decided. */
+function whereStillRequested(refundRequestId: number) {
+  return and(
+    eq(refunds.id, refundRequestId),
+    eq(refunds.status, RefundStatus.Requested)
+  );
+}
+
+/**
+ * An Admin approves a Requested Refund Request: the Buyer gets back the amount
+ * paid for the Purchase.
+ */
+export function approveRefundRequest(refundRequestId: number, adminId: number) {
+  const refundRequest = db
+    .select({ purchase: purchases })
+    .from(refunds)
+    .innerJoin(purchases, eq(refunds.purchaseId, purchases.id))
+    .where(whereStillRequested(refundRequestId))
+    .get();
+
+  if (!refundRequest) return undefined;
+
+  const { purchase } = refundRequest;
+  const teamPurchase = isTeamPurchase(purchase.id);
+
+  return db.transaction((tx) => {
+    // Decided first, so a Refund Request that another Admin decided in the
+    // meantime is left alone and takes no access away.
+    const approved = tx
+      .update(refunds)
+      .set({
+        status: RefundStatus.Approved,
+        amountRefunded: purchase.amountPaid,
+        resolvedAt: new Date().toISOString(),
+        resolvedByUserId: adminId,
+      })
+      .where(whereStillRequested(refundRequestId))
+      .returning()
+      .get();
+
+    if (!approved) return undefined;
+
+    // A Refund ends the access the Purchase granted: the Buyer's Enrollment
+    // for a single Purchase, the unclaimed Seats for a team Purchase.
+    if (teamPurchase) {
+      tx.delete(coupons)
+        .where(
+          and(eq(coupons.purchaseId, purchase.id), isNull(coupons.redeemedAt))
+        )
+        .run();
+    } else {
+      tx.delete(enrollments)
+        .where(
+          and(
+            eq(enrollments.userId, purchase.userId),
+            eq(enrollments.courseId, purchase.courseId)
+          )
+        )
+        .run();
+    }
+
+    return approved;
+  });
+}
+
+/**
+ * An Admin declines a Requested Refund Request: no Refund is given, and the
+ * Buyer may make another Refund Request while the Purchase is Refundable.
+ */
+export function declineRefundRequest(refundRequestId: number, adminId: number) {
+  return db
+    .update(refunds)
+    .set({
+      status: RefundStatus.Declined,
+      resolvedAt: new Date().toISOString(),
+      resolvedByUserId: adminId,
+    })
+    .where(whereStillRequested(refundRequestId))
+    .returning()
+    .get();
+}
+
+/**
+ * A condition on `purchases` that holds unless the Purchase has been
+ * refunded. A Refund is always the whole amount paid, so a refunded Purchase
+ * drops out of revenue entirely.
+ */
+export function notRefunded() {
+  return notExists(
+    db
+      .select({ one: sql`1` })
+      .from(refunds)
+      .where(
+        and(
+          eq(refunds.purchaseId, purchases.id),
+          eq(refunds.status, RefundStatus.Approved)
+        )
+      )
+  );
 }
