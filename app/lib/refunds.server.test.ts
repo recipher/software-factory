@@ -180,7 +180,7 @@ function enrollmentsOfBuyer() {
 
 function requestRefund(purchaseId: number) {
   return testDb
-    .insert(schema.refunds)
+    .insert(schema.refundRequests)
     .values({ purchaseId, reason: "It was not what I expected." })
     .returning()
     .get();
@@ -195,7 +195,7 @@ describe("approveRefundRequest", () => {
     const approved = approveRefundRequest(refundRequest.id, admin.id);
 
     expect(approved).toMatchObject({
-      status: schema.RefundStatus.Approved,
+      status: schema.RefundRequestStatus.Approved,
       amountRefunded: 7900,
       resolvedByUserId: admin.id,
     });
@@ -261,7 +261,7 @@ describe("declineRefundRequest", () => {
     const declined = declineRefundRequest(refundRequest.id, admin.id);
 
     expect(declined).toMatchObject({
-      status: schema.RefundStatus.Declined,
+      status: schema.RefundRequestStatus.Declined,
       amountRefunded: null,
       resolvedByUserId: admin.id,
     });

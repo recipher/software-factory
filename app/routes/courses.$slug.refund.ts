@@ -5,9 +5,9 @@ import { getCurrentUserId } from "~/lib/session";
 import { db } from "~/db";
 import {
   courses,
-  refunds,
+  refundRequests,
   users,
-  RefundStatus,
+  RefundRequestStatus,
 } from "~/db/schema";
 import { eq } from "drizzle-orm";
 import { parseFormData, parseParams } from "~/lib/validation";
@@ -133,10 +133,10 @@ export async function action({ params, request }: Route.ActionArgs) {
   }
 
   db
-    .insert(refunds)
+    .insert(refundRequests)
     .values({
       purchaseId: purchase.id,
-      status: RefundStatus.Requested,
+      status: RefundRequestStatus.Requested,
       reason: parsed.data.reason,
     })
     .returning()

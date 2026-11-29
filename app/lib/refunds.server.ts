@@ -7,10 +7,10 @@ import {
   lessons,
   modules,
   purchases,
-  refunds,
+  refundRequests,
   videoWatchEvents,
   LessonProgressStatus,
-  RefundStatus,
+  RefundRequestStatus,
 } from "~/db/schema";
 
 // The rules that decide whether a Purchase is Refundable. See GLOSSARY.md.
@@ -30,12 +30,12 @@ export function getLatestPurchase(userId: number, courseId: number) {
 /** The Purchase's Refund Request that is still Requested, if there is one. */
 export function getRequestedRefundRequest(purchaseId: number) {
   return db
-    .select({ id: refunds.id })
-    .from(refunds)
+    .select({ id: refundRequests.id })
+    .from(refundRequests)
     .where(
       and(
-        eq(refunds.purchaseId, purchaseId),
-        eq(refunds.status, RefundStatus.Requested)
+        eq(refundRequests.purchaseId, purchaseId),
+        eq(refundRequests.status, RefundRequestStatus.Requested)
       )
     )
     .get();
@@ -215,8 +215,8 @@ export function checkRefundable(
 /** Only a Refund Request that no Admin has decided yet can be decided. */
 function whereStillRequested(refundRequestId: number) {
   return and(
-    eq(refunds.id, refundRequestId),
-    eq(refunds.status, RefundStatus.Requested)
+    eq(refundRequests.id, refundRequestId),
+    eq(refundRequests.status, RefundRequestStatus.Requested)
   );
 }
 
@@ -227,8 +227,8 @@ function whereStillRequested(refundRequestId: number) {
 export function approveRefundRequest(refundRequestId: number, adminId: number) {
   const refundRequest = db
     .select({ purchase: purchases })
-    .from(refunds)
-    .innerJoin(purchases, eq(refunds.purchaseId, purchases.id))
+    .from(refundRequests)
+    .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
     .where(whereStillRequested(refundRequestId))
     .get();
 
@@ -241,9 +241,9 @@ export function approveRefundRequest(refundRequestId: number, adminId: number) {
     // Decided first, so a Refund Request that another Admin decided in the
     // meantime is left alone and takes no access away.
     const approved = tx
-      .update(refunds)
+      .update(refundRequests)
       .set({
-        status: RefundStatus.Approved,
+        status: RefundRequestStatus.Approved,
         amountRefunded: purchase.amountPaid,
         resolvedAt: new Date().toISOString(),
         resolvedByUserId: adminId,
@@ -283,9 +283,9 @@ export function approveRefundRequest(refundRequestId: number, adminId: number) {
  */
 export function declineRefundRequest(refundRequestId: number, adminId: number) {
   return db
-    .update(refunds)
+    .update(refundRequests)
     .set({
-      status: RefundStatus.Declined,
+      status: RefundRequestStatus.Declined,
       resolvedAt: new Date().toISOString(),
       resolvedByUserId: adminId,
     })
@@ -303,11 +303,11 @@ export function notRefunded() {
   return notExists(
     db
       .select({ one: sql`1` })
-      .from(refunds)
+      .from(refundRequests)
       .where(
         and(
-          eq(refunds.purchaseId, purchases.id),
-          eq(refunds.status, RefundStatus.Approved)
+          eq(refundRequests.purchaseId, purchases.id),
+          eq(refundRequests.status, RefundRequestStatus.Approved)
         )
       )
   );

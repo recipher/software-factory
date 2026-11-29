@@ -8,9 +8,9 @@ import { db } from "~/db";
 import {
   courses,
   purchases,
-  refunds,
+  refundRequests,
   users,
-  RefundStatus,
+  RefundRequestStatus,
   UserRole,
 } from "~/db/schema";
 import { requireUserId } from "~/lib/access.server";
@@ -44,16 +44,16 @@ async function requireAdmin(request: Request) {
 function refundRequestsWithPurchase() {
   return db
     .select({
-      id: refunds.id,
-      reason: refunds.reason,
-      requestedAt: refunds.requestedAt,
+      id: refundRequests.id,
+      reason: refundRequests.reason,
+      requestedAt: refundRequests.requestedAt,
       amountPaid: purchases.amountPaid,
       buyerName: users.name,
       buyerEmail: users.email,
       courseTitle: courses.title,
     })
-    .from(refunds)
-    .innerJoin(purchases, eq(refunds.purchaseId, purchases.id))
+    .from(refundRequests)
+    .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
     .innerJoin(users, eq(purchases.userId, users.id))
     .innerJoin(courses, eq(purchases.courseId, courses.id));
 }
@@ -110,12 +110,12 @@ export function meta() {
 export async function loader({ request }: Route.LoaderArgs) {
   await requireAdmin(request);
 
-  const refundRequests = refundRequestsWithPurchase()
-    .where(eq(refunds.status, RefundStatus.Requested))
-    .orderBy(refunds.requestedAt)
+  const requestedRefundRequests = refundRequestsWithPurchase()
+    .where(eq(refundRequests.status, RefundRequestStatus.Requested))
+    .orderBy(refundRequests.requestedAt)
     .all();
 
-  return { refundRequests };
+  return { refundRequests: requestedRefundRequests };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -139,7 +139,7 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   const refundRequest = refundRequestsWithPurchase()
-    .where(eq(refunds.id, decided.id))
+    .where(eq(refundRequests.id, decided.id))
     .get();
 
   if (refundRequest) {
