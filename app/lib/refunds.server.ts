@@ -228,6 +228,22 @@ export function checkRefundable(
   };
 }
 
+/**
+ * A Buyer makes a Refund Request for a Purchase. Check the Purchase is
+ * Refundable with `checkRefundable` first.
+ */
+export function createRefundRequest(purchaseId: number, reason: string) {
+  return db
+    .insert(refundRequests)
+    .values({
+      purchaseId,
+      status: RefundRequestStatus.Requested,
+      reason,
+    })
+    .returning()
+    .get();
+}
+
 /** Only a Refund Request that no Admin has decided yet can be decided. */
 function whereStillRequested(refundRequestId: number) {
   return and(
