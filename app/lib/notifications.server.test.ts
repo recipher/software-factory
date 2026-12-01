@@ -15,6 +15,7 @@ vi.mock("~/db", () => ({
 import {
   notifyRefundRequestApproved,
   notifyRefundRequestDeclined,
+  notifyNewRating,
 } from "./notifications.server";
 
 let buyer: typeof schema.users.$inferSelect;
@@ -113,5 +114,65 @@ describe("notifyRefundRequestDeclined", () => {
         idempotencyKey: `refund-request-declined:refund-request:${refundRequest.id}`,
       },
     ]);
+  });
+});
+
+describe("notifyNewRating", () => {
+  function rating(userId: number, stars: number) {
+    return testDb
+      .insert(schema.courseRatings)
+      .values({ userId, courseId, rating: stars })
+      .returning()
+      .get();
+  }
+
+  it("tells the course's Instructor which Learner rated it, and how many stars", async () => {
+    const courseRating = rating(buyer.id, 4);
+
+    await notifyNewRating(courseRating.id);
+
+    const instructor = testDb
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.email, "instructor@example.com"))
+      .get();
+    expect(calls).toEqual([
+      {
+        workflow: "new-rating",
+        recipients: [
+          {
+            id: String(instructor?.id),
+            name: "Test Instructor",
+            email: "instructor@example.com",
+            avatar: null,
+          },
+        ],
+        actor: {
+          id: String(buyer.id),
+          name: "Test User",
+          email: "test@example.com",
+          avatar: "https://example.com/buyer.png",
+        },
+        data: {
+          url: `/instructor/${courseId}`,
+          course_title: "Test Course",
+          stars: 4,
+        },
+        idempotencyKey: `new-rating:course-rating:${courseRating.id}`,
+      },
+    ]);
+  });
+
+  it("doesn't notify an Instructor who rated their own course", async () => {
+    const course = testDb
+      .select()
+      .from(schema.courses)
+      .where(eq(schema.courses.id, courseId))
+      .get();
+    const courseRating = rating(course?.instructorId ?? 0, 5);
+
+    await notifyNewRating(courseRating.id);
+
+    expect(calls).toEqual([]);
   });
 });
