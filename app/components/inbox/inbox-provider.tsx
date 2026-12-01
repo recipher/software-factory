@@ -4,6 +4,7 @@ import {
   KnockProvider,
   useKnockFeed,
 } from "@knocklabs/react";
+import type { FeedClientOptions } from "@knocklabs/client";
 import type { InboxConfig } from "~/lib/inbox.server";
 
 /**
@@ -33,7 +34,10 @@ export function InboxProvider({
       userToken={userToken}
       onUserTokenExpiring={refreshToken}
     >
-      <KnockFeedProvider feedId={config.feedChannelId}>
+      <KnockFeedProvider
+        feedId={config.feedChannelId}
+        defaultFeedOptions={FEED_OPTIONS}
+      >
         <FetchFeed />
         {children}
       </KnockFeedProvider>
@@ -60,11 +64,31 @@ async function refreshToken() {
   }
 }
 
-/** KnockFeedProvider listens for new Notifications but doesn't load any. */
+/**
+ * Marking read in one tab makes Knock post to a BroadcastChannel; with this
+ * flag the other tabs listen and refetch, so their badge and Inbox update.
+ * New Notifications arrive live over Knock's socket (`new-message`) by default.
+ */
+const FEED_OPTIONS: FeedClientOptions = {
+  __experimentalCrossBrowserUpdates: true,
+};
+
+/**
+ * KnockFeedProvider listens for new Notifications but doesn't load any, so
+ * load them on mount. Knock drops the socket while the tab is hidden
+ * (`disconnectOnPageHidden`, on by default) and reconnects when it's visible
+ * again, but doesn't refetch what arrived meanwhile, so refetch then too.
+ */
 function FetchFeed() {
   const { feedClient } = useKnockFeed();
   useEffect(() => {
     void feedClient.fetch();
+
+    function catchUp() {
+      if (document.visibilityState === "visible") void feedClient.fetch();
+    }
+    document.addEventListener("visibilitychange", catchUp);
+    return () => document.removeEventListener("visibilitychange", catchUp);
   }, [feedClient]);
   return null;
 }
