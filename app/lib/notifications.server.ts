@@ -12,23 +12,15 @@ import {
   users,
   UserRole,
 } from "~/db/schema";
-import { getUserCourseAccess } from "~/lib/access.server";
+import { getUserById, getUserCourseAccess } from "~/lib/access.server";
 import { knock } from "~/lib/knock.server";
+import type { NotificationData, Workflow } from "~/lib/notification-data";
 import { formatPrice } from "~/lib/utils";
 
 // One notifier per Notification type, each triggering its Knock workflow.
 // Cadence decides who gets a Notification; Knock only delivers it. Callers
 // fire notifiers after their write commits, without awaiting them, and log
 // any error, so a slow or failing Knock never fails the user's action.
-
-type Workflow =
-  | "refund-request-approved"
-  | "refund-request-declined"
-  | "refund-request-requested"
-  | "new-rating"
-  | "seat-claimed"
-  | "new-question"
-  | "new-reply";
 
 // A type alias rather than an interface, so it fits Knock's open-ended
 // inline-identify shape.
@@ -39,17 +31,24 @@ type Recipient = {
   avatar: string | null;
 };
 
-interface Trigger {
+interface OutgoingNotification<W extends Workflow> {
   recipients: Recipient[];
   actor?: Recipient;
-  data: Record<string, string | number>;
-  /** `<workflow>:<record>:<id>`, so a retried trigger never notifies twice. */
-  idempotencyKey: string;
+  data: NotificationData[W];
+  /**
+   * The record the Notification is about, as `<record>:<id>`. The idempotency
+   * key is `<workflow>:<record>:<id>`, so a retried trigger never notifies
+   * twice.
+   */
+  about: { record: string; id: number };
 }
 
 let warnedNoClient = false;
 
-async function trigger(workflow: Workflow, trigger: Trigger) {
+async function trigger<W extends Workflow>(
+  workflow: W,
+  { about, ...body }: OutgoingNotification<W>
+) {
   if (!knock) {
     if (!warnedNoClient) {
       warnedNoClient = true;
@@ -60,8 +59,9 @@ async function trigger(workflow: Workflow, trigger: Trigger) {
     return;
   }
 
-  const { idempotencyKey, ...body } = trigger;
-  await knock.workflows.trigger(workflow, body, { idempotencyKey });
+  await knock.workflows.trigger(workflow, body, {
+    idempotencyKey: `${workflow}:${about.record}:${about.id}`,
+  });
 }
 
 /** Logs a notifier's failure. The action that fired it has already succeeded. */
@@ -93,35 +93,49 @@ function loadRefundRequest(refundRequestId: number) {
     .get();
 }
 
-/** Tells the Buyer their Refund Request was Approved. No Admin is named. */
-export async function notifyRefundRequestApproved(refundRequestId: number) {
+/**
+ * What the Approved and Declined Notifications share: they go to the Buyer,
+ * name no Admin, and link to the course. Undefined if the Refund Request is
+ * gone.
+ */
+function refundDecision(refundRequestId: number) {
   const loaded = loadRefundRequest(refundRequestId);
-  if (!loaded) return;
+  if (!loaded) return undefined;
 
-  await trigger("refund-request-approved", {
-    recipients: [asRecipient(loaded.buyer)],
-    data: {
-      url: `/courses/${loaded.course.slug}`,
-      course_title: loaded.course.title,
-      amount: formatPrice(loaded.refundRequest.amountRefunded),
+  return {
+    refundRequest: loaded.refundRequest,
+    notification: {
+      recipients: [asRecipient(loaded.buyer)],
+      data: {
+        url: `/courses/${loaded.course.slug}`,
+        course_title: loaded.course.title,
+      },
+      about: { record: "refund-request", id: refundRequestId },
     },
-    idempotencyKey: `refund-request-approved:refund-request:${refundRequestId}`,
+  };
+}
+
+/** Tells the Buyer their Refund Request was Approved, and how much. */
+export async function notifyRefundRequestApproved(refundRequestId: number) {
+  const decision = refundDecision(refundRequestId);
+  if (!decision) return;
+
+  const { refundRequest, notification } = decision;
+  await trigger("refund-request-approved", {
+    ...notification,
+    data: {
+      ...notification.data,
+      amount: formatPrice(refundRequest.amountRefunded),
+    },
   });
 }
 
-/** Tells the Buyer their Refund Request was Declined. No Admin is named. */
+/** Tells the Buyer their Refund Request was Declined. */
 export async function notifyRefundRequestDeclined(refundRequestId: number) {
-  const loaded = loadRefundRequest(refundRequestId);
-  if (!loaded) return;
+  const decision = refundDecision(refundRequestId);
+  if (!decision) return;
 
-  await trigger("refund-request-declined", {
-    recipients: [asRecipient(loaded.buyer)],
-    data: {
-      url: `/courses/${loaded.course.slug}`,
-      course_title: loaded.course.title,
-    },
-    idempotencyKey: `refund-request-declined:refund-request:${refundRequestId}`,
-  });
+  await trigger("refund-request-declined", decision.notification);
 }
 
 /**
@@ -148,7 +162,7 @@ export async function notifyRefundRequestRequested(refundRequestId: number) {
       course_title: loaded.course.title,
       excerpt: excerpt(loaded.refundRequest.reason),
     },
-    idempotencyKey: `refund-request-requested:refund-request:${refundRequestId}`,
+    about: { record: "refund-request", id: refundRequestId },
   });
 }
 
@@ -163,10 +177,6 @@ function excerpt(text: string) {
   const lastSpace = cut.lastIndexOf(" ");
   const words = lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
   return `${words.slice(0, EXCERPT_LENGTH - 1)}…`;
-}
-
-function loadUser(userId: number) {
-  return db.select().from(users).where(eq(users.id, userId)).get();
 }
 
 /**
@@ -186,7 +196,7 @@ export async function notifyNewRating(courseRatingId: number) {
   const { courseRating, learner, course } = loaded;
   if (course.instructorId === learner.id) return;
 
-  const instructor = loadUser(course.instructorId);
+  const instructor = getUserById(course.instructorId);
   if (!instructor) return;
 
   await trigger("new-rating", {
@@ -197,7 +207,7 @@ export async function notifyNewRating(courseRatingId: number) {
       course_title: course.title,
       stars: courseRating.rating,
     },
-    idempotencyKey: `new-rating:course-rating:${courseRating.id}`,
+    about: { record: "course-rating", id: courseRating.id },
   });
 }
 
@@ -219,8 +229,8 @@ export async function notifySeatClaimed(couponId: number) {
     return;
   }
 
-  const buyer = loadUser(seat.purchase.userId);
-  const redeemer = loadUser(redeemerId);
+  const buyer = getUserById(seat.purchase.userId);
+  const redeemer = getUserById(redeemerId);
   if (!buyer || !redeemer) return;
 
   const seatsOfPurchase = eq(coupons.purchaseId, seat.purchase.id);
@@ -244,7 +254,7 @@ export async function notifySeatClaimed(couponId: number) {
       claimed: claimed?.n ?? 0,
       total: total?.n ?? 0,
     },
-    idempotencyKey: `seat-claimed:coupon:${couponId}`,
+    about: { record: "coupon", id: couponId },
   });
 }
 
@@ -283,7 +293,7 @@ export async function notifyNewQuestion(commentId: number) {
   const { comment, author, lesson, course } = loaded;
   if (getUserCourseAccess(author.id, course.id).isStaff) return;
 
-  const instructor = loadUser(course.instructorId);
+  const instructor = getUserById(course.instructorId);
   if (!instructor) return;
 
   await trigger("new-question", {
@@ -294,7 +304,7 @@ export async function notifyNewQuestion(commentId: number) {
       lesson_title: lesson.title,
       excerpt: excerpt(comment.body),
     },
-    idempotencyKey: `new-question:comment:${comment.id}`,
+    about: { record: "comment", id: comment.id },
   });
 }
 
@@ -324,6 +334,6 @@ export async function notifyNewReply(commentId: number) {
       lesson_title: lesson.title,
       excerpt: excerpt(reply.body),
     },
-    idempotencyKey: `new-reply:comment:${reply.id}`,
+    about: { record: "comment", id: reply.id },
   });
 }

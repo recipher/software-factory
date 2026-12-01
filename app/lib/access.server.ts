@@ -12,7 +12,7 @@ import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
 import { checkPppAccess } from "~/lib/ppp";
 
-function getUserById(id: number) {
+export function getUserById(id: number) {
   return db.select().from(users).where(eq(users.id, id)).get();
 }
 
