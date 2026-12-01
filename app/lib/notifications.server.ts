@@ -1,6 +1,15 @@
 import { eq } from "drizzle-orm";
 import { db } from "~/db";
-import { courses, purchases, refundRequests, users } from "~/db/schema";
+import {
+  comments,
+  courses,
+  lessons,
+  modules,
+  purchases,
+  refundRequests,
+  users,
+} from "~/db/schema";
+import { getUserCourseAccess } from "~/lib/access.server";
 import { knock } from "~/lib/knock.server";
 import { formatPrice } from "~/lib/utils";
 
@@ -9,7 +18,11 @@ import { formatPrice } from "~/lib/utils";
 // fire notifiers after their write commits, without awaiting them, and log
 // any error, so a slow or failing Knock never fails the user's action.
 
-type Workflow = "refund-request-approved" | "refund-request-declined";
+type Workflow =
+  | "refund-request-approved"
+  | "refund-request-declined"
+  | "new-question"
+  | "new-reply";
 
 // A type alias rather than an interface, so it fits Knock's open-ended
 // inline-identify shape.
@@ -102,5 +115,102 @@ export async function notifyRefundRequestDeclined(refundRequestId: number) {
       course_title: loaded.course.title,
     },
     idempotencyKey: `refund-request-declined:refund-request:${refundRequestId}`,
+  });
+}
+
+// ─── Comments: New Question and New Reply ───
+
+const EXCERPT_LENGTH = 140;
+
+/** A Comment on one line, cut at a word to fit in ~140 characters. */
+function commentExcerpt(body: string) {
+  const oneLine = body.replace(/\s+/g, " ").trim();
+  if (oneLine.length <= EXCERPT_LENGTH) return oneLine;
+
+  const cut = oneLine.slice(0, EXCERPT_LENGTH);
+  const lastSpace = cut.lastIndexOf(" ");
+  const words = lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
+  return `${words.slice(0, EXCERPT_LENGTH - 1)}…`;
+}
+
+/** A Comment with its author, lesson and course. */
+function loadComment(commentId: number) {
+  return db
+    .select({
+      comment: comments,
+      author: users,
+      lesson: lessons,
+      course: courses,
+    })
+    .from(comments)
+    .innerJoin(users, eq(comments.userId, users.id))
+    .innerJoin(lessons, eq(comments.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .innerJoin(courses, eq(modules.courseId, courses.id))
+    .where(eq(comments.id, commentId))
+    .get();
+}
+
+/** The lesson page, scrolled to the Comment `anchorId`. */
+function commentUrl(courseSlug: string, lessonId: number, anchorId: number) {
+  return `/courses/${courseSlug}/lessons/${lessonId}#comment-${anchorId}`;
+}
+
+/**
+ * Tells the course's Instructor about a Question: a top-level Comment from
+ * someone who isn't staff. Admins are not told.
+ */
+export async function notifyNewQuestion(commentId: number) {
+  const loaded = loadComment(commentId);
+  if (!loaded || loaded.comment.parentId !== null) return;
+  const { comment, author, lesson, course } = loaded;
+  if (getUserCourseAccess(author.id, course.id).isStaff) return;
+
+  const instructor = db
+    .select()
+    .from(users)
+    .where(eq(users.id, course.instructorId))
+    .get();
+  if (!instructor) return;
+
+  await trigger("new-question", {
+    recipients: [asRecipient(instructor)],
+    actor: asRecipient(author),
+    data: {
+      url: commentUrl(course.slug, lesson.id, comment.id),
+      lesson_title: lesson.title,
+      excerpt: commentExcerpt(comment.body),
+    },
+    idempotencyKey: `new-question:comment:${comment.id}`,
+  });
+}
+
+/**
+ * Tells a top-level Comment's author about a Reply to it, worded the same
+ * whoever replied. Nobody else in the thread is told. Skipped when the
+ * top-level Comment has been deleted, when its author can no longer open the
+ * lesson, or when they are the one replying.
+ */
+export async function notifyNewReply(commentId: number) {
+  const loaded = loadComment(commentId);
+  if (!loaded || loaded.comment.parentId === null) return;
+  const { comment: reply, author: replier, lesson, course } = loaded;
+
+  const parent = loadComment(loaded.comment.parentId);
+  if (!parent || parent.comment.deletedAt !== null) return;
+  const { comment: topLevel, author } = parent;
+
+  if (author.id === replier.id) return;
+  if (!getUserCourseAccess(author.id, course.id).canViewContent) return;
+
+  await trigger("new-reply", {
+    recipients: [asRecipient(author)],
+    actor: asRecipient(replier),
+    data: {
+      url: commentUrl(course.slug, lesson.id, topLevel.id),
+      lesson_title: lesson.title,
+      excerpt: commentExcerpt(reply.body),
+    },
+    idempotencyKey: `new-reply:comment:${reply.id}`,
   });
 }
