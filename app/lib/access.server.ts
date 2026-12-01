@@ -132,6 +132,25 @@ export async function getAccess(
 }
 
 /**
+ * What `userId` may do with a course, without a request: for deciding about
+ * someone other than the signed-in user, such as who to notify. Unlike
+ * getAccess it can't check PPP, which depends on the user's current country,
+ * so an enrolled student counts as able to view the content.
+ */
+export function getUserCourseAccess(userId: number, courseId: number) {
+  const user = getUserById(userId);
+  const course = getCourseById(courseId);
+  if (!user || !course) return { isStaff: false, canViewContent: false };
+
+  const isStaff =
+    user.role === UserRole.Admin || course.instructorId === userId;
+  return {
+    isStaff,
+    canViewContent: isStaff || isUserEnrolled(userId, courseId),
+  };
+}
+
+/**
  * Throws 401 unless someone is signed in. Returns their user id.
  */
 export async function requireUserId(request: Request): Promise<number> {

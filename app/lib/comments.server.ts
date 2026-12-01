@@ -2,6 +2,11 @@ import { eq } from "drizzle-orm";
 import { db } from "~/db";
 import { comments, courses, lessons, modules } from "~/db/schema";
 import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
+import {
+  logNotificationError,
+  notifyNewQuestion,
+  notifyNewReply,
+} from "~/lib/notifications.server";
 
 export function getCommentById(commentId: number) {
   return db.select().from(comments).where(eq(comments.id, commentId)).get();
@@ -40,7 +45,8 @@ export function assertValidCommentBody(body: string) {
  * Posts a Comment on a lesson: a top-level Comment when `parentId` is null,
  * otherwise a Reply to that top-level Comment. The one place Comments are
  * created, wherever they are posted from. Throws an Error with a message the
- * user can act on when the Comment is not allowed.
+ * user can act on when the Comment is not allowed. Once posted, fires New
+ * Question or New Reply without waiting for it.
  */
 export function createComment(
   userId: number,
@@ -68,9 +74,14 @@ export function createComment(
     }
   }
 
-  return db
+  const comment = db
     .insert(comments)
     .values({ userId, lessonId, parentId, body: trimmed })
     .returning()
     .get();
+
+  const notify = parentId === null ? notifyNewQuestion : notifyNewReply;
+  notify(comment.id).catch(logNotificationError);
+
+  return comment;
 }
