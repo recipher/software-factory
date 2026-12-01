@@ -23,8 +23,12 @@ One person's place in a course, bought as part of a team Purchase and claimed wi
 _Avoid_: Licence
 
 **Enrollment**:
-A Learner's access to a course.
+A Learner's access to a course. A PPP Block can stop a Learner opening the course for a while without ending their Enrollment.
 _Avoid_: Purchase (for the access itself)
+
+**PPP Block**:
+A temporary restriction that stops a Learner opening a course they bought at a PPP discount while they are in a different country from the one they bought it in. It ends when they return, and doesn't end their Enrollment: a blocked Learner still has the course and is still notified about it.
+_Avoid_: Lost access, revoked access
 
 ### Refunds
 

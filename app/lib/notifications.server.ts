@@ -317,8 +317,8 @@ export async function notifyNewQuestion(commentId: number) {
 /**
  * Tells a top-level Comment's author about a Reply to it, worded the same
  * whoever replied. Nobody else in the thread is told. Skipped when the
- * top-level Comment has been deleted, when its author can no longer open the
- * lesson, or when they are the one replying.
+ * top-level Comment has been deleted, when its author is no longer enrolled
+ * (a PPP Block doesn't count — see #37), or when they are the one replying.
  */
 export async function notifyNewReply(commentId: number) {
   const loaded = loadComment(commentId);
