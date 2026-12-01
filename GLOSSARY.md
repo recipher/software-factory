@@ -78,3 +78,7 @@ _Avoid_: Response
 **Notification**:
 A message Cadence sends a user about something that happened that concerns them, shown inside Cadence.
 _Avoid_: Alert, message, activity
+
+**Inbox**:
+Where a user reads their Notifications inside Cadence, opened from the bell in the sidebar. A Notification is unread until the user opens it or marks all as read.
+_Avoid_: Notification Feed, feed, notification centre, activity
