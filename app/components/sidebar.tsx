@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { cn } from "~/lib/utils";
 import { UserRole } from "~/db/schema";
 import { UserAvatar } from "~/components/user-avatar";
+import { InboxEntry } from "~/components/notification-inbox.prototype/variants"; // PROTOTYPE
 import {
   BookOpen,
   ChartColumn,
@@ -140,9 +141,11 @@ export function Sidebar({
         <NavLink to="/" className="text-lg font-bold tracking-tight">
           Cadence
         </NavLink>
+        {currentUser && <InboxEntry slot="header" />}
       </div>
 
       <nav className="flex-1 space-y-1 p-3">
+        {currentUser && <InboxEntry slot="nav" />}
         {navItems
           .filter((item) => isVisible(item, currentUserRole))
           .map((item) => (
@@ -242,6 +245,7 @@ export function Sidebar({
                 {currentUser.role}
               </div>
             </div>
+            <InboxEntry slot="footer" />
             <NavLink
               to="/settings"
               title="Settings"
