@@ -1,6 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db } from "~/db";
-import { courses, purchases, refundRequests, users } from "~/db/schema";
+import {
+  courses,
+  purchases,
+  refundRequests,
+  users,
+  UserRole,
+} from "~/db/schema";
 import { knock } from "~/lib/knock.server";
 import { formatPrice } from "~/lib/utils";
 
@@ -9,7 +15,10 @@ import { formatPrice } from "~/lib/utils";
 // fire notifiers after their write commits, without awaiting them, and log
 // any error, so a slow or failing Knock never fails the user's action.
 
-type Workflow = "refund-request-approved" | "refund-request-declined";
+type Workflow =
+  | "refund-request-approved"
+  | "refund-request-declined"
+  | "refund-request-requested";
 
 // A type alias rather than an interface, so it fits Knock's open-ended
 // inline-identify shape.
@@ -103,4 +112,46 @@ export async function notifyRefundRequestDeclined(refundRequestId: number) {
     },
     idempotencyKey: `refund-request-declined:refund-request:${refundRequestId}`,
   });
+}
+
+/**
+ * Tells every Admin, except the Buyer, that the Buyer made a Refund Request,
+ * with an excerpt of their reason.
+ */
+export async function notifyRefundRequestRequested(refundRequestId: number) {
+  const loaded = loadRefundRequest(refundRequestId);
+  if (!loaded) return;
+
+  const admins = db
+    .select()
+    .from(users)
+    .where(and(eq(users.role, UserRole.Admin), ne(users.id, loaded.buyer.id)))
+    .orderBy(users.id)
+    .all();
+  if (admins.length === 0) return;
+
+  await trigger("refund-request-requested", {
+    recipients: admins.map(asRecipient),
+    actor: asRecipient(loaded.buyer),
+    data: {
+      url: "/admin/refunds",
+      course_title: loaded.course.title,
+      excerpt: refundReasonExcerpt(loaded.refundRequest.reason),
+    },
+    idempotencyKey: `refund-request-requested:refund-request:${refundRequestId}`,
+  });
+}
+
+const REFUND_REASON_EXCERPT_LENGTH = 140;
+
+/** The reason on one line, cut at a word boundary to about 140 characters. */
+function refundReasonExcerpt(reason: string) {
+  const oneLine = reason.replace(/\s+/g, " ").trim();
+  if (oneLine.length <= REFUND_REASON_EXCERPT_LENGTH) return oneLine;
+
+  let cut = oneLine.slice(0, REFUND_REASON_EXCERPT_LENGTH);
+  const endsMidWord = oneLine[REFUND_REASON_EXCERPT_LENGTH] !== " ";
+  const lastSpace = cut.lastIndexOf(" ");
+  if (endsMidWord && lastSpace > 0) cut = cut.slice(0, lastSpace);
+  return `${cut.trimEnd()}…`;
 }

@@ -16,6 +16,7 @@ import {
   logNotificationError,
   notifyRefundRequestApproved,
   notifyRefundRequestDeclined,
+  notifyRefundRequestRequested,
 } from "~/lib/notifications.server";
 
 // The rules that decide whether a Purchase is Refundable. See GLOSSARY.md.
@@ -238,7 +239,7 @@ export function checkRefundable(
  * Refundable with `checkRefundable` first.
  */
 export function createRefundRequest(purchaseId: number, reason: string) {
-  return db
+  const refundRequest = db
     .insert(refundRequests)
     .values({
       purchaseId,
@@ -247,6 +248,10 @@ export function createRefundRequest(purchaseId: number, reason: string) {
     })
     .returning()
     .get();
+
+  notifyRefundRequestRequested(refundRequest.id).catch(logNotificationError);
+
+  return refundRequest;
 }
 
 /** Only a Refund Request that no Admin has decided yet can be decided. */
