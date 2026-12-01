@@ -388,4 +388,20 @@ describe("createRefundRequest", () => {
       reason: "already-requested",
     });
   });
+
+  it("fires Refund Request Requested for the new Refund Request", async () => {
+    makeAdmin();
+
+    const refundRequest = createRefundRequest(buy(7900).id, "Changed my mind.");
+    await flushNotifications();
+
+    expect(
+      calls.map(({ workflow, idempotencyKey }) => ({ workflow, idempotencyKey }))
+    ).toEqual([
+      {
+        workflow: "refund-request-requested",
+        idempotencyKey: `refund-request-requested:refund-request:${refundRequest.id}`,
+      },
+    ]);
+  });
 });

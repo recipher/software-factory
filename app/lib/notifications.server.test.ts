@@ -16,6 +16,7 @@ import {
   notifyRefundRequestApproved,
   notifyRefundRequestDeclined,
   notifyNewRating,
+  notifyRefundRequestRequested,
 } from "./notifications.server";
 
 let buyer: typeof schema.users.$inferSelect;
@@ -174,5 +175,120 @@ describe("notifyNewRating", () => {
     await notifyNewRating(courseRating.id);
 
     expect(calls).toEqual([]);
+  });
+});
+
+describe("notifyRefundRequestRequested", () => {
+  function makeUser(name: string, role: schema.UserRole) {
+    return testDb
+      .insert(schema.users)
+      .values({
+        name,
+        email: `${name.toLowerCase()}@example.com`,
+        role,
+        avatarUrl: `https://example.com/${name.toLowerCase()}.png`,
+      })
+      .returning()
+      .get();
+  }
+
+  function requestedRefundRequest(reason: string) {
+    const purchase = testDb
+      .insert(schema.purchases)
+      .values({ userId: buyer.id, courseId, amountPaid: 7900, country: "US" })
+      .returning()
+      .get();
+    return testDb
+      .insert(schema.refundRequests)
+      .values({
+        purchaseId: purchase.id,
+        reason,
+        status: schema.RefundRequestStatus.Requested,
+      })
+      .returning()
+      .get();
+  }
+
+  function makeBuyerAnAdmin() {
+    testDb
+      .update(schema.users)
+      .set({ role: schema.UserRole.Admin })
+      .where(eq(schema.users.id, buyer.id))
+      .run();
+  }
+
+  it("tells every Admin who asked, for which course, and why", async () => {
+    const ada = makeUser("Ada", schema.UserRole.Admin);
+    const bea = makeUser("Bea", schema.UserRole.Admin);
+    makeUser("Ivan", schema.UserRole.Instructor);
+    const refundRequest = requestedRefundRequest("It was not what I expected.");
+
+    await notifyRefundRequestRequested(refundRequest.id);
+
+    expect(calls).toEqual([
+      {
+        workflow: "refund-request-requested",
+        recipients: [
+          {
+            id: String(ada.id),
+            name: "Ada",
+            email: "ada@example.com",
+            avatar: "https://example.com/ada.png",
+          },
+          {
+            id: String(bea.id),
+            name: "Bea",
+            email: "bea@example.com",
+            avatar: "https://example.com/bea.png",
+          },
+        ],
+        actor: {
+          id: String(buyer.id),
+          name: "Test User",
+          email: "test@example.com",
+          avatar: "https://example.com/buyer.png",
+        },
+        data: {
+          url: "/admin/refunds",
+          course_title: "Test Course",
+          excerpt: "It was not what I expected.",
+        },
+        idempotencyKey: `refund-request-requested:refund-request:${refundRequest.id}`,
+      },
+    ]);
+  });
+
+  it("never tells the Buyer, even when the Buyer is an Admin", async () => {
+    const ada = makeUser("Ada", schema.UserRole.Admin);
+    makeBuyerAnAdmin();
+    const refundRequest = requestedRefundRequest("Changed my mind.");
+
+    await notifyRefundRequestRequested(refundRequest.id);
+
+    expect(calls.map((call) => call.recipients)).toEqual([
+      [expect.objectContaining({ id: String(ada.id) })],
+    ]);
+  });
+
+  it("fires nothing when the Buyer is the only Admin", async () => {
+    makeBuyerAnAdmin();
+    const refundRequest = requestedRefundRequest("Changed my mind.");
+
+    await notifyRefundRequestRequested(refundRequest.id);
+
+    expect(calls).toEqual([]);
+  });
+
+  it("cuts a long reason at a word, to about 140 characters", async () => {
+    makeUser("Ada", schema.UserRole.Admin);
+    const refundRequest = requestedRefundRequest(
+      `${"word ".repeat(27)}wordiest\n\nand more besides`
+    );
+
+    await notifyRefundRequestRequested(refundRequest.id);
+
+    expect(calls[0]?.data).toMatchObject({
+      excerpt: `${"word ".repeat(26)}word…`,
+    });
   });
 });
