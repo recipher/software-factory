@@ -12,6 +12,12 @@ import {
   LessonProgressStatus,
   RefundRequestStatus,
 } from "~/db/schema";
+import {
+  logNotificationError,
+  notifyRefundRequestApproved,
+  notifyRefundRequestDeclined,
+  notifyRefundRequestRequested,
+} from "~/lib/notifications.server";
 
 // The rules that decide whether a Purchase is Refundable. See GLOSSARY.md.
 export const REFUND_WINDOW_DAYS = 14;
@@ -228,6 +234,26 @@ export function checkRefundable(
   };
 }
 
+/**
+ * A Buyer makes a Refund Request for a Purchase. Check the Purchase is
+ * Refundable with `checkRefundable` first.
+ */
+export function createRefundRequest(purchaseId: number, reason: string) {
+  const refundRequest = db
+    .insert(refundRequests)
+    .values({
+      purchaseId,
+      status: RefundRequestStatus.Requested,
+      reason,
+    })
+    .returning()
+    .get();
+
+  notifyRefundRequestRequested(refundRequest.id).catch(logNotificationError);
+
+  return refundRequest;
+}
+
 /** Only a Refund Request that no Admin has decided yet can be decided. */
 function whereStillRequested(refundRequestId: number) {
   return and(
@@ -253,7 +279,7 @@ export function approveRefundRequest(refundRequestId: number, adminId: number) {
   const { purchase } = refundRequest;
   const teamPurchase = isTeamPurchase(purchase.id);
 
-  return db.transaction((tx) => {
+  const approved = db.transaction((tx) => {
     // Decided first, so a Refund Request that another Admin decided in the
     // meantime is left alone and takes no access away.
     const approved = tx
@@ -291,6 +317,14 @@ export function approveRefundRequest(refundRequestId: number, adminId: number) {
 
     return approved;
   });
+
+  // After the transaction commits, and not awaited: a failing Knock never
+  // undoes or fails the approval.
+  if (approved) {
+    notifyRefundRequestApproved(approved.id).catch(logNotificationError);
+  }
+
+  return approved;
 }
 
 /**
@@ -298,7 +332,7 @@ export function approveRefundRequest(refundRequestId: number, adminId: number) {
  * Buyer may make another Refund Request while the Purchase is Refundable.
  */
 export function declineRefundRequest(refundRequestId: number, adminId: number) {
-  return db
+  const declined = db
     .update(refundRequests)
     .set({
       status: RefundRequestStatus.Declined,
@@ -308,6 +342,12 @@ export function declineRefundRequest(refundRequestId: number, adminId: number) {
     .where(whereStillRequested(refundRequestId))
     .returning()
     .get();
+
+  if (declined) {
+    notifyRefundRequestDeclined(declined.id).catch(logNotificationError);
+  }
+
+  return declined;
 }
 
 /**

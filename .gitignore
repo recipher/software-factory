@@ -1,5 +1,7 @@
 .DS_Store
 .env
+.env.*
+!.env.example
 /node_modules/
 
 # React Router
@@ -30,4 +32,3 @@
 
 # Generated reports. Each file is local to one machine.
 reports/
-

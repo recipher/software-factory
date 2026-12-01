@@ -2,9 +2,11 @@ import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
+import { InboxProvider } from "~/components/inbox/inbox-provider";
 import { Toaster } from "sonner";
 import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
+import { getInboxConfig } from "~/lib/inbox.server";
 import { eq, and, or, sql, desc } from "drizzle-orm";
 import { db } from "~/db";
 import {
@@ -213,6 +215,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     countryTierInfo,
     countries: COUNTRIES,
     isTeamAdmin: currentUserId ? isTeamAdmin(currentUserId) : false,
+    inboxConfig: currentUser ? await getInboxConfig(currentUser.id) : null,
   };
 }
 
@@ -225,14 +228,16 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
     countryTierInfo,
     countries,
     isTeamAdmin: userIsTeamAdmin,
+    inboxConfig,
   } = loaderData;
 
-  return (
+  const shell = (
     <div className="flex h-screen overflow-hidden">
       <Sidebar
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
+        showInbox={inboxConfig !== null}
       />
       <main className="flex-1 overflow-y-auto">
         <Outlet />
@@ -246,5 +251,14 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
       />
       <Toaster position="bottom-right" richColors closeButton />
     </div>
+  );
+
+  // Keyed on the user, so a DevUI switch never shows the previous user's Inbox.
+  return inboxConfig ? (
+    <InboxProvider key={inboxConfig.userId} config={inboxConfig}>
+      {shell}
+    </InboxProvider>
+  ) : (
+    shell
   );
 }

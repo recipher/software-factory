@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { cn } from "~/lib/utils";
 import { UserRole } from "~/db/schema";
 import { UserAvatar } from "~/components/user-avatar";
+import { InboxBell } from "~/components/inbox/inbox-bell";
 import {
   BookOpen,
   ChartColumn,
@@ -41,6 +42,8 @@ interface SidebarProps {
   currentUser: CurrentUser | null;
   recentCourses?: RecentCourse[];
   isTeamAdmin?: boolean;
+  /** Shows the Inbox bell. Only true inside `InboxProvider`. */
+  showInbox?: boolean;
 }
 
 interface NavItem {
@@ -117,6 +120,7 @@ export function Sidebar({
   currentUser,
   recentCourses = [],
   isTeamAdmin = false,
+  showInbox = false,
 }: SidebarProps) {
   const currentUserRole = currentUser?.role ?? null;
   const [isDark, setIsDark] = useState(false);
@@ -242,6 +246,7 @@ export function Sidebar({
                 {currentUser.role}
               </div>
             </div>
+            {showInbox && <InboxBell />}
             <NavLink
               to="/settings"
               title="Settings"

@@ -12,7 +12,7 @@ import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
 import { checkPppAccess } from "~/lib/ppp";
 
-function getUserById(id: number) {
+export function getUserById(id: number) {
   return db.select().from(users).where(eq(users.id, id)).get();
 }
 
@@ -128,6 +128,25 @@ export async function getAccess(
     pppBlockedCountry: ppp.blockedCountry,
     pppPurchaseCountry: ppp.purchaseCountry,
     canViewContent: isStaff || (enrolled && !ppp.blocked),
+  };
+}
+
+/**
+ * What `userId` may do with a course, without a request: for deciding about
+ * someone other than the signed-in user, such as who to notify. Unlike
+ * getAccess it can't check PPP, which depends on the user's current country,
+ * so an enrolled Learner counts as able to view the content.
+ */
+export function getUserCourseAccess(userId: number, courseId: number) {
+  const user = getUserById(userId);
+  const course = getCourseById(courseId);
+  if (!user || !course) return { isStaff: false, canViewContent: false };
+
+  const isStaff =
+    user.role === UserRole.Admin || course.instructorId === userId;
+  return {
+    isStaff,
+    canViewContent: isStaff || isUserEnrolled(userId, courseId),
   };
 }
 
