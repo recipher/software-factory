@@ -43,24 +43,24 @@ describe("layout loader: Inbox config", () => {
   it("gives a signed-in user a token and config for their own id", async () => {
     const { publicKey } = stubInboxConfig();
 
-    const { knock } = await load(await signedInAs(userId));
+    const { inboxConfig } = await load(await signedInAs(userId));
 
-    expect(knock).toEqual({
+    expect(inboxConfig).toEqual({
       userId: String(userId),
       token: expect.any(String),
       publicApiKey: "pk_test_public",
       feedChannelId: "00000000-0000-4000-8000-000000000001",
     });
-    expect(tokenSubject(knock?.token ?? "", publicKey)).toBe(String(userId));
+    expect(tokenSubject(inboxConfig?.token ?? "", publicKey)).toBe(String(userId));
   });
 
   it("gives a signed-out request no config", async () => {
     stubInboxConfig();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const { knock } = await load(signedOut());
+    const { inboxConfig } = await load(signedOut());
 
-    expect(knock).toBeNull();
+    expect(inboxConfig).toBeNull();
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -74,8 +74,8 @@ describe("layout loader: Inbox config", () => {
       const first = await load(await signedInAs(userId));
       const second = await load(await signedInAs(userId));
 
-      expect(first.knock).toBeNull();
-      expect(second.knock).toBeNull();
+      expect(first.inboxConfig).toBeNull();
+      expect(second.inboxConfig).toBeNull();
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0]?.[0])).toContain(name);
     }
