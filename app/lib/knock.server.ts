@@ -18,6 +18,3 @@ export function decodeSigningKey(value: string | undefined) {
 export const knock: Knock | null = process.env.KNOCK_API_KEY
   ? new Knock({ apiKey: process.env.KNOCK_API_KEY })
   : null;
-
-/** The key that signs user tokens for the Inbox, as PEM. */
-export const knockSigningKey = decodeSigningKey(process.env.KNOCK_SIGNING_KEY);
