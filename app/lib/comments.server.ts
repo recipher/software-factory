@@ -1,7 +1,11 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gte, isNull } from "drizzle-orm";
 import { db } from "~/db";
 import { comments, courses, lessons, modules } from "~/db/schema";
-import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
+import {
+  DUPLICATE_COMMENT_WINDOW_SECONDS,
+  MAX_COMMENT_LENGTH,
+  MIN_COMMENT_LENGTH,
+} from "~/lib/comments";
 import {
   logNotificationError,
   notifyNewQuestion,
@@ -47,6 +51,12 @@ export function assertValidCommentBody(body: string) {
  * created, wherever they are posted from. Throws an Error with a message the
  * user can act on when the Comment is not allowed. Once posted, fires New
  * Question or New Reply without waiting for it.
+ *
+ * A duplicate submit returns the Comment already posted and notifies no one:
+ * the same body from the same user, on the same lesson under the same parent,
+ * within DUPLICATE_COMMENT_WINDOW_SECONDS, that has not been deleted. The form
+ * disables submit while pending, but that cannot stop a double post before
+ * hydration, a retried request, or a reload and repost.
  */
 export function createComment(
   userId: number,
@@ -72,6 +82,31 @@ export function createComment(
     if (parent.parentId !== null) {
       throw new Error("Replies can only be one level deep");
     }
+  }
+
+  const duplicate = db
+    .select()
+    .from(comments)
+    .where(
+      and(
+        eq(comments.userId, userId),
+        eq(comments.lessonId, lessonId),
+        parentId === null
+          ? isNull(comments.parentId)
+          : eq(comments.parentId, parentId),
+        eq(comments.body, trimmed),
+        isNull(comments.deletedAt),
+        gte(
+          comments.createdAt,
+          new Date(
+            Date.now() - DUPLICATE_COMMENT_WINDOW_SECONDS * 1000
+          ).toISOString()
+        )
+      )
+    )
+    .get();
+  if (duplicate) {
+    return duplicate;
   }
 
   const comment = db
