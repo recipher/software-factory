@@ -258,7 +258,7 @@ describe("notifyRefundRequestRequested", () => {
     ]);
   });
 
-  it("never tells the Buyer, even when the Buyer is an Admin", async () => {
+  it("never tells the Buyer when another Admin exists", async () => {
     const ada = makeUser("Ada", schema.UserRole.Admin);
     makeBuyerAnAdmin();
     const refundRequest = requestedRefundRequest("Changed my mind.");
@@ -270,13 +270,23 @@ describe("notifyRefundRequestRequested", () => {
     ]);
   });
 
-  it("fires nothing when the Buyer is the only Admin", async () => {
+  it("tells the Buyer when they are the only Admin, just as any Admin is told", async () => {
     makeBuyerAnAdmin();
     const refundRequest = requestedRefundRequest("Changed my mind.");
 
     await notifyRefundRequestRequested(refundRequest.id);
 
-    expect(calls).toEqual([]);
+    expect(calls).toMatchObject([
+      {
+        recipients: [{ id: String(buyer.id), name: "Test User" }],
+        actor: { id: String(buyer.id), name: "Test User" },
+        data: {
+          url: "/admin/refunds",
+          course_title: "Test Course",
+          excerpt: "Changed my mind.",
+        },
+      },
+    ]);
   });
 
   it("cuts a long reason at a word, to about 140 characters", async () => {
