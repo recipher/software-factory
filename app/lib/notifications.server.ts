@@ -1,4 +1,4 @@
-import { and, count, eq, isNotNull, ne } from "drizzle-orm";
+import { and, count, eq, isNotNull } from "drizzle-orm";
 import { db } from "~/db";
 import {
   comments,
@@ -139,8 +139,12 @@ export async function notifyRefundRequestDeclined(refundRequestId: number) {
 }
 
 /**
- * Tells every Admin, except the Buyer, that the Buyer made a Refund Request,
- * with an excerpt of their reason.
+ * Tells every Admin, except the Buyer (unless the Buyer is the only Admin),
+ * that the Buyer made a Refund Request, with an excerpt of their reason.
+ *
+ * When the Buyer is the only Admin, they are told anyway. Otherwise nobody
+ * would hear about the Refund Request and it would sit unseen in
+ * /admin/refunds, and an Admin may decide their own Refund Request (#38).
  */
 export async function notifyRefundRequestRequested(refundRequestId: number) {
   const loaded = loadRefundRequest(refundRequestId);
@@ -149,13 +153,15 @@ export async function notifyRefundRequestRequested(refundRequestId: number) {
   const admins = db
     .select()
     .from(users)
-    .where(and(eq(users.role, UserRole.Admin), ne(users.id, loaded.buyer.id)))
+    .where(eq(users.role, UserRole.Admin))
     .orderBy(users.id)
     .all();
-  if (admins.length === 0) return;
+  const otherAdmins = admins.filter((admin) => admin.id !== loaded.buyer.id);
+  const recipients = otherAdmins.length > 0 ? otherAdmins : admins;
+  if (recipients.length === 0) return;
 
   await trigger("refund-request-requested", {
-    recipients: admins.map(asRecipient),
+    recipients: recipients.map(asRecipient),
     actor: asRecipient(loaded.buyer),
     data: {
       url: "/admin/refunds",
