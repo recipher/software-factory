@@ -1,12 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FeedItem } from "@knocklabs/client";
 import { inboxRow } from "./notification-kinds";
 
-function feedItem(workflow: string, data: Record<string, unknown>): FeedItem {
+function feedItem(
+  workflow: string,
+  data: Record<string, unknown>,
+  id = "item-1"
+): FeedItem {
   return {
     __cursor: "cursor",
-    id: "item-1",
+    id,
     actors: [
       {
         id: "7",
@@ -89,12 +93,74 @@ describe("inboxRow", () => {
   });
 
   it("leaves out a Notification from a workflow the Inbox doesn't know", () => {
-    expect(inboxRow(feedItem("some-new-workflow", { url: "/" }))).toBeUndefined();
+    expect(
+      inboxRow(feedItem("some-new-workflow", { url: "/" }))
+    ).toBeUndefined();
   });
 
   it("leaves out a Notification whose data doesn't fit its workflow", () => {
     expect(
       inboxRow(feedItem("new-rating", { url: "/instructor/3", stars: 4 }))
     ).toBeUndefined();
+  });
+});
+
+describe("inboxRow, in development", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("warns when it leaves out a Notification from a workflow the Inbox doesn't know", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    inboxRow(feedItem("some-new-workflow", { url: "/" }, "unknown-1"));
+
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]?.join(" ")).toContain("some-new-workflow");
+  });
+
+  it("warns, naming what doesn't fit, when it leaves out a Notification whose data doesn't fit its workflow", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    inboxRow(
+      feedItem("new-rating", { url: "/instructor/3", stars: 4 }, "misfit-1")
+    );
+
+    expect(warn).toHaveBeenCalledOnce();
+    const message = warn.mock.calls[0]?.join(" ");
+    expect(message).toContain("new-rating");
+    expect(message).toContain("course_title");
+  });
+
+  it("stays silent in production about a workflow the Inbox doesn't know", () => {
+    vi.stubEnv("DEV", false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    inboxRow(feedItem("some-new-workflow", { url: "/" }, "production-1"));
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("stays silent in production about data that doesn't fit its workflow", () => {
+    vi.stubEnv("DEV", false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    inboxRow(
+      feedItem("new-rating", { url: "/instructor/3", stars: 4 }, "production-2")
+    );
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("warns once per Notification, however often the Inbox renders it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const item = feedItem("some-new-workflow", { url: "/" }, "rerendered-1");
+
+    inboxRow(item);
+    inboxRow(item);
+    inboxRow(item);
+
+    expect(warn).toHaveBeenCalledOnce();
   });
 });

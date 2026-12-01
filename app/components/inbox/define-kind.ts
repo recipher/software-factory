@@ -5,8 +5,8 @@ import type { InboxItem, InboxRow, NotificationKind } from "./types";
 /** A kind with its workflow's `data` type erased, so all fit one registry. */
 export interface RegisteredKind {
   workflow: Workflow;
-  /** The row for `item`, or undefined when its data doesn't fit. */
-  row: (item: InboxItem) => InboxRow | undefined;
+  /** The row for `item`, or its schema issues when its data doesn't fit. */
+  row: (item: InboxItem) => { row: InboxRow } | { issues: string };
 }
 
 /**
@@ -20,11 +20,16 @@ export function defineKind<W extends Workflow>(
     workflow: kind.workflow,
     row(item) {
       const parsed = notificationData[kind.workflow].safeParse(item.data);
-      if (!parsed.success) return undefined;
+      if (!parsed.success) {
+        const issues = parsed.error.issues
+          .map((issue) => `${issue.path.join(".") || "data"}: ${issue.message}`)
+          .join("; ");
+        return { issues };
+      }
 
       const data = parsed.data;
       const actor = actorOf(item);
-      return {
+      const row: InboxRow = {
         ...item,
         icon: kind.icon,
         tone: kind.tone,
@@ -36,6 +41,7 @@ export function defineKind<W extends Workflow>(
             ? data.excerpt
             : undefined,
       };
+      return { row };
     },
   };
 }
