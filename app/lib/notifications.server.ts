@@ -146,24 +146,23 @@ export async function notifyRefundRequestRequested(refundRequestId: number) {
     data: {
       url: "/admin/refunds",
       course_title: loaded.course.title,
-      excerpt: refundReasonExcerpt(loaded.refundRequest.reason),
+      excerpt: excerpt(loaded.refundRequest.reason),
     },
     idempotencyKey: `refund-request-requested:refund-request:${refundRequestId}`,
   });
 }
 
-const REFUND_REASON_EXCERPT_LENGTH = 140;
+const EXCERPT_LENGTH = 140;
 
-/** The reason on one line, cut at a word boundary to about 140 characters. */
-function refundReasonExcerpt(reason: string) {
-  const oneLine = reason.replace(/\s+/g, " ").trim();
-  if (oneLine.length <= REFUND_REASON_EXCERPT_LENGTH) return oneLine;
+/** Text on one line, cut at a word to fit in ~140 characters. */
+function excerpt(text: string) {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  if (oneLine.length <= EXCERPT_LENGTH) return oneLine;
 
-  let cut = oneLine.slice(0, REFUND_REASON_EXCERPT_LENGTH);
-  const endsMidWord = oneLine[REFUND_REASON_EXCERPT_LENGTH] !== " ";
+  const cut = oneLine.slice(0, EXCERPT_LENGTH);
   const lastSpace = cut.lastIndexOf(" ");
-  if (endsMidWord && lastSpace > 0) cut = cut.slice(0, lastSpace);
-  return `${cut.trimEnd()}…`;
+  const words = lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
+  return `${words.slice(0, EXCERPT_LENGTH - 1)}…`;
 }
 
 function loadUser(userId: number) {
@@ -251,19 +250,6 @@ export async function notifySeatClaimed(couponId: number) {
 
 // ─── Comments: New Question and New Reply ───
 
-const EXCERPT_LENGTH = 140;
-
-/** A Comment on one line, cut at a word to fit in ~140 characters. */
-function commentExcerpt(body: string) {
-  const oneLine = body.replace(/\s+/g, " ").trim();
-  if (oneLine.length <= EXCERPT_LENGTH) return oneLine;
-
-  const cut = oneLine.slice(0, EXCERPT_LENGTH);
-  const lastSpace = cut.lastIndexOf(" ");
-  const words = lastSpace > 0 ? cut.slice(0, lastSpace) : cut;
-  return `${words.slice(0, EXCERPT_LENGTH - 1)}…`;
-}
-
 /** A Comment with its author, lesson and course. */
 function loadComment(commentId: number) {
   return db
@@ -306,7 +292,7 @@ export async function notifyNewQuestion(commentId: number) {
     data: {
       url: commentUrl(course.slug, lesson.id, comment.id),
       lesson_title: lesson.title,
-      excerpt: commentExcerpt(comment.body),
+      excerpt: excerpt(comment.body),
     },
     idempotencyKey: `new-question:comment:${comment.id}`,
   });
@@ -336,7 +322,7 @@ export async function notifyNewReply(commentId: number) {
     data: {
       url: commentUrl(course.slug, lesson.id, topLevel.id),
       lesson_title: lesson.title,
-      excerpt: commentExcerpt(reply.body),
+      excerpt: excerpt(reply.body),
     },
     idempotencyKey: `new-reply:comment:${reply.id}`,
   });
