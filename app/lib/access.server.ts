@@ -135,7 +135,7 @@ export async function getAccess(
  * What `userId` may do with a course, without a request: for deciding about
  * someone other than the signed-in user, such as who to notify. Unlike
  * getAccess it can't check PPP, which depends on the user's current country,
- * so an enrolled student counts as able to view the content.
+ * so an enrolled Learner counts as able to view the content.
  */
 export function getUserCourseAccess(userId: number, courseId: number) {
   const user = getUserById(userId);
