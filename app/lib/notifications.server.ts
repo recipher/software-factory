@@ -1,7 +1,9 @@
-import { eq } from "drizzle-orm";
+import { and, count, eq, isNotNull } from "drizzle-orm";
 import { db } from "~/db";
 import {
   comments,
+  coupons,
+  courseRatings,
   courses,
   lessons,
   modules,
@@ -21,6 +23,8 @@ import { formatPrice } from "~/lib/utils";
 type Workflow =
   | "refund-request-approved"
   | "refund-request-declined"
+  | "new-rating"
+  | "seat-claimed"
   | "new-question"
   | "new-reply";
 
@@ -118,6 +122,89 @@ export async function notifyRefundRequestDeclined(refundRequestId: number) {
   });
 }
 
+function loadUser(userId: number) {
+  return db.select().from(users).where(eq(users.id, userId)).get();
+}
+
+/**
+ * Tells a course's Instructor that a Learner rated it for the first time.
+ * Callers fire it only when a rating is inserted, never when one changes.
+ */
+export async function notifyNewRating(courseRatingId: number) {
+  const loaded = db
+    .select({ courseRating: courseRatings, learner: users, course: courses })
+    .from(courseRatings)
+    .innerJoin(users, eq(courseRatings.userId, users.id))
+    .innerJoin(courses, eq(courseRatings.courseId, courses.id))
+    .where(eq(courseRatings.id, courseRatingId))
+    .get();
+  if (!loaded) return;
+
+  const { courseRating, learner, course } = loaded;
+  if (course.instructorId === learner.id) return;
+
+  const instructor = loadUser(course.instructorId);
+  if (!instructor) return;
+
+  await trigger("new-rating", {
+    recipients: [asRecipient(instructor)],
+    actor: asRecipient(learner),
+    data: {
+      url: `/instructor/${course.id}`,
+      course_title: course.title,
+      stars: courseRating.rating,
+    },
+    idempotencyKey: `new-rating:course-rating:${courseRating.id}`,
+  });
+}
+
+/**
+ * Tells the Buyer of a team Purchase that someone claimed one of its Seats,
+ * and how many are now claimed. Nobody is told when the Buyer claims a Seat
+ * in their own Purchase.
+ */
+export async function notifySeatClaimed(couponId: number) {
+  const seat = db
+    .select({ coupon: coupons, purchase: purchases, course: courses })
+    .from(coupons)
+    .innerJoin(purchases, eq(coupons.purchaseId, purchases.id))
+    .innerJoin(courses, eq(coupons.courseId, courses.id))
+    .where(eq(coupons.id, couponId))
+    .get();
+  const redeemerId = seat?.coupon.redeemedByUserId;
+  if (!seat || redeemerId == null || redeemerId === seat.purchase.userId) {
+    return;
+  }
+
+  const buyer = loadUser(seat.purchase.userId);
+  const redeemer = loadUser(redeemerId);
+  if (!buyer || !redeemer) return;
+
+  const seatsOfPurchase = eq(coupons.purchaseId, seat.purchase.id);
+  const total = db
+    .select({ n: count() })
+    .from(coupons)
+    .where(seatsOfPurchase)
+    .get();
+  const claimed = db
+    .select({ n: count() })
+    .from(coupons)
+    .where(and(seatsOfPurchase, isNotNull(coupons.redeemedByUserId)))
+    .get();
+
+  await trigger("seat-claimed", {
+    recipients: [asRecipient(buyer)],
+    actor: asRecipient(redeemer),
+    data: {
+      url: "/team",
+      course_title: seat.course.title,
+      claimed: claimed?.n ?? 0,
+      total: total?.n ?? 0,
+    },
+    idempotencyKey: `seat-claimed:coupon:${couponId}`,
+  });
+}
+
 // ─── Comments: New Question and New Reply ───
 
 const EXCERPT_LENGTH = 140;
@@ -166,11 +253,7 @@ export async function notifyNewQuestion(commentId: number) {
   const { comment, author, lesson, course } = loaded;
   if (getUserCourseAccess(author.id, course.id).isStaff) return;
 
-  const instructor = db
-    .select()
-    .from(users)
-    .where(eq(users.id, course.instructorId))
-    .get();
+  const instructor = loadUser(course.instructorId);
   if (!instructor) return;
 
   await trigger("new-question", {

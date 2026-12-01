@@ -1,6 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "~/db";
 import { courseRatings, courses } from "~/db/schema";
+import {
+  logNotificationError,
+  notifyNewRating,
+} from "~/lib/notifications.server";
 import { MAX_RATING, MIN_RATING } from "~/lib/ratings";
 
 export function findRating(userId: number, courseId: number) {
@@ -8,7 +12,10 @@ export function findRating(userId: number, courseId: number) {
     .select()
     .from(courseRatings)
     .where(
-      and(eq(courseRatings.userId, userId), eq(courseRatings.courseId, courseId))
+      and(
+        eq(courseRatings.userId, userId),
+        eq(courseRatings.courseId, courseId)
+      )
     )
     .get();
 }
@@ -58,5 +65,10 @@ export function rateCourse(
     .values({ userId, courseId, rating })
     .returning()
     .get();
+
+  // Only a first rating notifies, and not awaited: a failing Knock never
+  // fails the rating.
+  notifyNewRating(inserted.id).catch(logNotificationError);
+
   return { rating: inserted, outcome: "inserted" };
 }

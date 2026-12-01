@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { calls, flushNotifications } from "~/test/knock";
 import * as schema from "~/db/schema";
 
 let testDb: ReturnType<typeof createTestDb>;
@@ -34,7 +35,12 @@ function buySeat(country: string | null = "US") {
   const team = testDb.insert(schema.teams).values({}).returning().get();
   return testDb
     .insert(schema.coupons)
-    .values({ teamId: team.id, courseId, code: "SEAT-1", purchaseId: purchase.id })
+    .values({
+      teamId: team.id,
+      courseId,
+      code: "SEAT-1",
+      purchaseId: purchase.id,
+    })
     .returning()
     .get();
 }
@@ -71,7 +77,10 @@ describe("redeemCoupon", () => {
 
   it("refuses a Learner who is already enrolled, leaving the Seat unclaimed", () => {
     const coupon = buySeat();
-    testDb.insert(schema.enrollments).values({ userId: learnerId, courseId }).run();
+    testDb
+      .insert(schema.enrollments)
+      .values({ userId: learnerId, courseId })
+      .run();
 
     expect(redeemCoupon(coupon.code, learnerId, "US")).toEqual({
       ok: false,
@@ -88,5 +97,19 @@ describe("redeemCoupon", () => {
       error:
         "This coupon can only be redeemed from the same country as the purchaser",
     });
+  });
+
+  it("tells the Buyer that a Seat was claimed", async () => {
+    const coupon = buySeat();
+
+    redeemCoupon(coupon.code, learnerId, "US");
+    await flushNotifications();
+
+    expect(calls).toMatchObject([
+      {
+        workflow: "seat-claimed",
+        idempotencyKey: `seat-claimed:coupon:${coupon.id}`,
+      },
+    ]);
   });
 });

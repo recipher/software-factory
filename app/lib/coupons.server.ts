@@ -1,6 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "~/db";
 import { coupons, enrollments, purchases } from "~/db/schema";
+import {
+  logNotificationError,
+  notifySeatClaimed,
+} from "~/lib/notifications.server";
 
 export function getCouponByCode(code: string) {
   return db.select().from(coupons).where(eq(coupons.code, code)).get();
@@ -73,6 +77,8 @@ export function redeemCoupon(
     .values({ userId, courseId: coupon.courseId })
     .returning()
     .get();
+
+  notifySeatClaimed(redeemed.id).catch(logNotificationError);
 
   return { ok: true, coupon: redeemed, enrollment };
 }
