@@ -5,12 +5,13 @@ import {
   useKnockFeed,
 } from "@knocklabs/react";
 import type { FeedClientOptions } from "@knocklabs/client";
+import { z } from "zod";
 import type { InboxConfig } from "~/lib/inbox.server";
 
 /**
- * Connects the signed-in shell to the user's Knock feed. Key it on
- * `config.userId`, so a DevUI user switch remounts it with the new user's
- * feed, and unmount it on sign-out.
+ * Connects the signed-in shell to the user's Inbox, which Knock keeps as an
+ * in-app feed. Key it on `config.userId`, so a DevUI user switch remounts it
+ * with the new user's Inbox, and unmount it on sign-out.
  */
 export function InboxProvider({
   config,
@@ -38,27 +39,23 @@ export function InboxProvider({
         feedId={config.feedChannelId}
         defaultFeedOptions={FEED_OPTIONS}
       >
-        <FetchFeed />
+        <LoadInbox />
         {children}
       </KnockFeedProvider>
     </KnockProvider>
   );
 }
 
+/** What `/api/knock-token` returns. */
+const tokenResponse = z.object({ token: z.string() });
+
 /** A fresh token for whoever is signed in now, or nothing if that fails. */
 async function refreshToken() {
   try {
     const response = await fetch("/api/knock-token");
     if (!response.ok) return;
-    const body: unknown = await response.json();
-    if (
-      typeof body === "object" &&
-      body !== null &&
-      "token" in body &&
-      typeof body.token === "string"
-    ) {
-      return body.token;
-    }
+    const body = tokenResponse.safeParse(await response.json());
+    if (body.success) return body.data.token;
   } catch (error) {
     console.error("[inbox] Could not refresh the Knock user token:", error);
   }
@@ -75,11 +72,11 @@ const FEED_OPTIONS: FeedClientOptions = {
 
 /**
  * KnockFeedProvider listens for new Notifications but doesn't load any, so
- * load them on mount. Knock drops the socket while the tab is hidden
+ * load the Inbox on mount. Knock drops the socket while the tab is hidden
  * (`disconnectOnPageHidden`, on by default) and reconnects when it's visible
- * again, but doesn't refetch what arrived meanwhile, so refetch then too.
+ * again, but doesn't refetch what arrived meanwhile, so reload then too.
  */
-function FetchFeed() {
+function LoadInbox() {
   const { feedClient } = useKnockFeed();
   useEffect(() => {
     void feedClient.fetch();
