@@ -14,6 +14,7 @@ vi.mock("~/db", () => ({
 import {
   approveRefundRequest,
   checkRefundable,
+  createRefundRequest,
   declineRefundRequest,
   notRefunded,
 } from "./refunds.server";
@@ -290,5 +291,28 @@ describe("notRefunded", () => {
     requestRefund(requested.id);
 
     expect(revenue().sort((a, b) => a - b)).toEqual([4900, 23700]);
+  });
+});
+
+describe("createRefundRequest", () => {
+  it("makes a Requested Refund Request for the Purchase, with the Buyer's reason", () => {
+    const purchase = buy(7900);
+
+    const refundRequest = createRefundRequest(
+      purchase.id,
+      "It was not what I expected."
+    );
+
+    expect(refundRequest).toMatchObject({
+      purchaseId: purchase.id,
+      status: schema.RefundRequestStatus.Requested,
+      reason: "It was not what I expected.",
+      amountRefunded: null,
+      resolvedAt: null,
+    });
+    expect(checkRefundable(buyerId, courseId)).toEqual({
+      refundable: false,
+      reason: "already-requested",
+    });
   });
 });

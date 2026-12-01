@@ -3,18 +3,14 @@ import { z } from "zod";
 import type { Route } from "./+types/courses.$slug.refund";
 import { getCurrentUserId } from "~/lib/session";
 import { db } from "~/db";
-import {
-  courses,
-  refundRequests,
-  users,
-  RefundRequestStatus,
-} from "~/db/schema";
+import { courses, users } from "~/db/schema";
 import { eq } from "drizzle-orm";
 import { parseFormData, parseParams } from "~/lib/validation";
 import { formatPrice } from "~/lib/utils";
 import {
   REFUND_WINDOW_DAYS,
   checkRefundable,
+  createRefundRequest,
   type NotRefundableReason,
 } from "~/lib/refunds.server";
 
@@ -132,15 +128,7 @@ export async function action({ params, request }: Route.ActionArgs) {
     return data({ errors: parsed.errors }, { status: 400 });
   }
 
-  db
-    .insert(refundRequests)
-    .values({
-      purchaseId: purchase.id,
-      status: RefundRequestStatus.Requested,
-      reason: parsed.data.reason,
-    })
-    .returning()
-    .get();
+  createRefundRequest(purchase.id, parsed.data.reason);
 
   const email = buildRefundRequestedEmail({
     buyerName: buyer.name,
