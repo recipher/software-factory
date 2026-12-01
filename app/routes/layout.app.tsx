@@ -2,6 +2,7 @@ import { Outlet } from "react-router";
 import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
+import { InboxProvider } from "~/components/inbox/inbox-provider";
 import { Toaster } from "sonner";
 import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
@@ -227,14 +228,16 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
     countryTierInfo,
     countries,
     isTeamAdmin: userIsTeamAdmin,
+    knock,
   } = loaderData;
 
-  return (
+  const shell = (
     <div className="flex h-screen overflow-hidden">
       <Sidebar
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
+        showInbox={knock !== null}
       />
       <main className="flex-1 overflow-y-auto">
         <Outlet />
@@ -248,5 +251,14 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
       />
       <Toaster position="bottom-right" richColors closeButton />
     </div>
+  );
+
+  // Keyed on the user, so a DevUI switch never shows the previous user's Inbox.
+  return knock ? (
+    <InboxProvider key={knock.userId} config={knock}>
+      {shell}
+    </InboxProvider>
+  ) : (
+    shell
   );
 }
