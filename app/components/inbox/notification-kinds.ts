@@ -17,10 +17,36 @@ const kinds = new Map(
 
 /**
  * How to show `item`, or undefined for a workflow the Inbox doesn't know yet
- * or data that doesn't fit its workflow (such rows are left out).
+ * or data that doesn't fit its workflow (such rows are left out, with a
+ * warning in development).
  */
 export function inboxRow(item: InboxItem): InboxRow | undefined {
   const workflow = item.source.key;
-  if (!isWorkflow(workflow)) return undefined;
-  return kinds.get(workflow)?.row(item);
+  const kind = isWorkflow(workflow) ? kinds.get(workflow) : undefined;
+  if (!kind) {
+    warnLeftOut(item, `no kind file for workflow "${workflow}"`);
+    return undefined;
+  }
+  const result = kind.row(item);
+  if ("issues" in result) {
+    warnLeftOut(
+      item,
+      `its data doesn't fit workflow "${workflow}" (${result.issues})`
+    );
+    return undefined;
+  }
+  return result.row;
+}
+
+/** Notifications already warned about, so each re-render doesn't repeat it. */
+const warnedLeftOut = new Set<string>();
+
+/**
+ * In development, says why `item` is left out of the Inbox, since the badge
+ * still counts it. Silent in production.
+ */
+function warnLeftOut(item: InboxItem, reason: string) {
+  if (!import.meta.env.DEV || warnedLeftOut.has(item.id)) return;
+  warnedLeftOut.add(item.id);
+  console.warn(`[inbox] Left out Notification ${item.id}: ${reason}.`);
 }
