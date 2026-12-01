@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useKnockFeed } from "@knocklabs/react";
 import { Bell, BellOff, Check, type LucideIcon } from "lucide-react";
@@ -12,6 +12,7 @@ import {
 } from "~/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { inboxGroups, isInboxTab, type InboxTab } from "./inbox-groups";
+import { UnreadInbox } from "./inbox-provider";
 import { inboxRow } from "./notification-kinds";
 import { NotificationRow } from "./notification-row";
 import type { InboxRow } from "./types";
@@ -61,17 +62,23 @@ const EMPTY_TAB: Record<InboxTab, { Icon: LucideIcon; message: string }> = {
   all: { Icon: BellOff, message: "No Notifications yet." },
 };
 
+/**
+ * The feed each tab lists from. Unread asks Knock for unread Notifications
+ * only; All lists the whole Inbox.
+ */
+const TAB_FEED: Record<InboxTab, ComponentType<{ children: ReactNode }>> = {
+  unread: UnreadInbox,
+  all: ({ children }) => children,
+};
+
 function InboxList({ onNavigate }: { onNavigate: () => void }) {
+  // The whole Inbox: its unread count, and every change to read state, so
+  // the badge updates at once.
   const { feedClient, useFeedStore } = useKnockFeed();
-  const items = useFeedStore((state) => state.items);
   const unread = useFeedStore((state) => state.metadata.unread_count);
   const [tab, setTab] = useState<InboxTab>("unread");
   const navigate = useNavigate();
-
-  // Rows of workflows the Inbox doesn't know yet are left out.
-  const rows = items.flatMap((item) => inboxRow(item) ?? []);
-  const groups = inboxGroups(rows, tab);
-  const empty = EMPTY_TAB[tab];
+  const TabFeed = TAB_FEED[tab];
 
   function open(row: InboxRow) {
     if (!row.read_at) void feedClient.markAsRead(row);
@@ -113,25 +120,63 @@ function InboxList({ onNavigate }: { onNavigate: () => void }) {
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {groups.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center text-sm text-muted-foreground">
-            <empty.Icon className="size-8 opacity-40" />
-            {empty.message}
-          </div>
-        ) : (
-          groups.map((group) => (
+        <TabFeed>
+          <InboxRows tab={tab} onOpen={open} />
+        </TabFeed>
+      </div>
+    </Tabs>
+  );
+}
+
+/** The nearest feed's Notifications, grouped by day, a page at a time. */
+function InboxRows({
+  tab,
+  onOpen,
+}: {
+  tab: InboxTab;
+  onOpen: (row: InboxRow) => void;
+}) {
+  const { feedClient, useFeedStore } = useKnockFeed();
+  const items = useFeedStore((state) => state.items);
+  const hasMore = useFeedStore((state) => state.pageInfo.after !== null);
+  const loading = useFeedStore((state) => state.loading);
+
+  // Rows of workflows the Inbox doesn't know yet are left out. The unread
+  // count stays as Knock reports it, so "Mark all as read" still clears them.
+  const rows = items.flatMap((item) => inboxRow(item) ?? []);
+  const groups = inboxGroups(rows, tab);
+  const empty = EMPTY_TAB[tab];
+
+  return (
+    <>
+      {groups.length === 0
+        ? !hasMore &&
+          !loading && (
+            <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center text-sm text-muted-foreground">
+              <empty.Icon className="size-8 opacity-40" />
+              {empty.message}
+            </div>
+          )
+        : groups.map((group) => (
             <section key={group.label} aria-label={group.label}>
               <h3 className="sticky top-0 z-10 bg-background/95 px-5 pt-4 pb-1 text-xs font-medium text-muted-foreground backdrop-blur">
                 {group.label}
               </h3>
               {group.items.map((row) => (
-                <NotificationRow key={row.id} row={row} onOpen={open} />
+                <NotificationRow key={row.id} row={row} onOpen={onOpen} />
               ))}
             </section>
-          ))
-        )}
-      </div>
-    </Tabs>
+          ))}
+      {hasMore && (
+        <button
+          type="button"
+          onClick={() => void feedClient.fetchNextPage()}
+          className="w-full px-5 py-3 text-xs text-muted-foreground hover:text-foreground"
+        >
+          Load more
+        </button>
+      )}
+    </>
   );
 }
 

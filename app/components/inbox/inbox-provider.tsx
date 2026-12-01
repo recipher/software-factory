@@ -70,6 +70,34 @@ const FEED_OPTIONS: FeedClientOptions = {
   __experimentalCrossBrowserUpdates: true,
 };
 
+const UNREAD_FEED_OPTIONS: FeedClientOptions = {
+  ...FEED_OPTIONS,
+  status: "unread",
+};
+
+/**
+ * Narrows the Inbox to unread Notifications for `children`, loaded by Knock
+ * with its `status: "unread"` filter, so the Unread tab lists every unread
+ * Notification rather than the unread ones on the first page of all of them.
+ * Must sit inside `InboxProvider`.
+ *
+ * Mark Notifications read through the whole Inbox's feed client, outside
+ * this. Knock broadcasts the change to every feed client of the user, in this
+ * browser tab too, and this one refetches without them.
+ */
+export function UnreadInbox({ children }: { children: ReactNode }) {
+  const { feedClient } = useKnockFeed();
+  return (
+    <KnockFeedProvider
+      feedId={feedClient.feedId}
+      defaultFeedOptions={UNREAD_FEED_OPTIONS}
+    >
+      <LoadInbox />
+      {children}
+    </KnockFeedProvider>
+  );
+}
+
 /**
  * KnockFeedProvider listens for new Notifications but doesn't load any, so
  * load the Inbox on mount. Knock drops the socket while the tab is hidden
