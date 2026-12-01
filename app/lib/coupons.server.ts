@@ -58,7 +58,7 @@ export function redeemCoupon(
     return {
       ok: false,
       error:
-        "This coupon can only be redeemed from the same country as the purchaser",
+        "This coupon can only be redeemed from the same country as the Buyer",
     };
   }
 

@@ -1,11 +1,13 @@
-import type { NotificationKind } from "./types";
+import { isWorkflow } from "~/lib/notification-data";
+import type { RegisteredKind } from "./define-kind";
+import type { InboxItem, InboxRow } from "./types";
 
-// To add a Notification type to the Inbox, add one file to `./kinds/`, named
-// after its workflow key, that exports `kind: NotificationKind`. It is picked
-// up here; nothing else needs editing. Each type owns its icon, tone and
-// wording, so types can be added in parallel without touching shared code.
-// The row renders `data.excerpt` (muted, clamped to 2 lines) for any type.
-const modules = import.meta.glob<{ kind: NotificationKind }>("./kinds/*.tsx", {
+// To add a Notification type to the Inbox, add its `data` to
+// `~/lib/notification-data` and one file to `./kinds/`, named after its
+// workflow key, that exports `kind = defineKind({...})`. It is picked up
+// here. Each type owns its icon, tone and wording. The row renders
+// `data.excerpt` (muted, clamped to 2 lines) for any type that sends one.
+const modules = import.meta.glob<{ kind: RegisteredKind }>("./kinds/*.tsx", {
   eager: true,
 });
 
@@ -14,9 +16,11 @@ const kinds = new Map(
 );
 
 /**
- * How to show a Notification from `workflow`, or undefined for a workflow the
- * Inbox doesn't know yet (its rows are left out).
+ * How to show `item`, or undefined for a workflow the Inbox doesn't know yet
+ * or data that doesn't fit its workflow (such rows are left out).
  */
-export function notificationKind(workflow: string) {
-  return kinds.get(workflow);
+export function inboxRow(item: InboxItem): InboxRow | undefined {
+  const workflow = item.source.key;
+  if (!isWorkflow(workflow)) return undefined;
+  return kinds.get(workflow)?.row(item);
 }

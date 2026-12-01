@@ -215,7 +215,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     countryTierInfo,
     countries: COUNTRIES,
     isTeamAdmin: currentUserId ? isTeamAdmin(currentUserId) : false,
-    knock: currentUser ? await getInboxConfig(currentUser.id) : null,
+    inboxConfig: currentUser ? await getInboxConfig(currentUser.id) : null,
   };
 }
 
@@ -228,7 +228,7 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
     countryTierInfo,
     countries,
     isTeamAdmin: userIsTeamAdmin,
-    knock,
+    inboxConfig,
   } = loaderData;
 
   const shell = (
@@ -237,7 +237,7 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
-        showInbox={knock !== null}
+        showInbox={inboxConfig !== null}
       />
       <main className="flex-1 overflow-y-auto">
         <Outlet />
@@ -254,8 +254,8 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
   );
 
   // Keyed on the user, so a DevUI switch never shows the previous user's Inbox.
-  return knock ? (
-    <InboxProvider key={knock.userId} config={knock}>
+  return inboxConfig ? (
+    <InboxProvider key={inboxConfig.userId} config={inboxConfig}>
       {shell}
     </InboxProvider>
   ) : (
