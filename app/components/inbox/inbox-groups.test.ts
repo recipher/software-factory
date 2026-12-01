@@ -34,9 +34,11 @@ describe("inboxGroups", () => {
       item("nine-thirty", new Date(2026, 11, 1, 9, 30).toISOString()),
     ];
 
-    expect(
-      inboxGroups(items, "all", now)[0].items.map((i) => i.id)
-    ).toEqual(["nine-thirty", "nine", "eight"]);
+    expect(inboxGroups(items, "all", now)[0].items.map((i) => i.id)).toEqual([
+      "nine-thirty",
+      "nine",
+      "eight",
+    ]);
   });
 
   it("shows only unread Notifications on the Unread tab, and every one on All", () => {
@@ -55,8 +57,9 @@ describe("inboxGroups", () => {
   });
 
   it("has no groups when the tab has nothing to show", () => {
-    expect(inboxGroups([item("read", dec(1, 8), dec(1, 9))], "unread", now))
-      .toEqual([]);
+    expect(
+      inboxGroups([item("read", dec(1, 8), dec(1, 9))], "unread", now)
+    ).toEqual([]);
     expect(inboxGroups([], "all", now)).toEqual([]);
   });
 });
