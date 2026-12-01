@@ -1,4 +1,10 @@
-export type InboxTab = "unread" | "all";
+const INBOX_TABS = ["unread", "all"] as const;
+
+export type InboxTab = (typeof INBOX_TABS)[number];
+
+export function isInboxTab(value: string): value is InboxTab {
+  return INBOX_TABS.some((tab) => tab === value);
+}
 
 export type DayLabel = "Today" | "Yesterday" | "Earlier";
 

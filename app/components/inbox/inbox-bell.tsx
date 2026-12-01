@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useKnockFeed } from "@knocklabs/react";
-import { Bell, BellOff, Check } from "lucide-react";
+import { Bell, BellOff, Check, type LucideIcon } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -11,10 +11,10 @@ import {
   SheetTrigger,
 } from "~/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { inboxGroups, type InboxTab } from "./inbox-groups";
-import { notificationKind } from "./notification-kinds";
+import { inboxGroups, isInboxTab, type InboxTab } from "./inbox-groups";
+import { inboxRow } from "./notification-kinds";
 import { NotificationRow } from "./notification-row";
-import type { InboxItem } from "./types";
+import type { InboxRow } from "./types";
 
 /**
  * The bell in the sidebar's user row, with the unread count, and the Inbox
@@ -55,32 +55,37 @@ export function InboxBell() {
   );
 }
 
+/** What each tab shows when it has no Notifications. */
+const EMPTY_TAB: Record<InboxTab, { Icon: LucideIcon; message: string }> = {
+  unread: { Icon: Check, message: "You've read everything." },
+  all: { Icon: BellOff, message: "No Notifications yet." },
+};
+
 function InboxList({ onNavigate }: { onNavigate: () => void }) {
   const { feedClient, useFeedStore } = useKnockFeed();
-  const items = useFeedStore((state) => state.items) as InboxItem[];
+  const items = useFeedStore((state) => state.items);
   const unread = useFeedStore((state) => state.metadata.unread_count);
   const [tab, setTab] = useState<InboxTab>("unread");
   const navigate = useNavigate();
 
   // Rows of workflows the Inbox doesn't know yet are left out.
-  const rows = items.flatMap((item) => {
-    const kind = notificationKind(item.source.key);
-    return kind ? [{ ...item, kind }] : [];
-  });
+  const rows = items.flatMap((item) => inboxRow(item) ?? []);
   const groups = inboxGroups(rows, tab);
+  const empty = EMPTY_TAB[tab];
 
-  function open(item: InboxItem) {
-    if (!item.read_at) void feedClient.markAsRead(item);
+  function open(row: InboxRow) {
+    if (!row.read_at) void feedClient.markAsRead(row);
     onNavigate();
-    const url = item.data?.url;
     // Only ever follow a link inside Cadence.
-    if (typeof url === "string" && url.startsWith("/")) navigate(url);
+    if (row.url.startsWith("/")) navigate(row.url);
   }
 
   return (
     <Tabs
       value={tab}
-      onValueChange={(value) => setTab(value as InboxTab)}
+      onValueChange={(value) => {
+        if (isInboxTab(value)) setTab(value);
+      }}
       className="min-h-0 flex-1 gap-0"
     >
       <div className="flex items-center justify-between border-b px-5">
@@ -110,14 +115,8 @@ function InboxList({ onNavigate }: { onNavigate: () => void }) {
       <div className="flex-1 overflow-y-auto">
         {groups.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center text-sm text-muted-foreground">
-            {tab === "unread" ? (
-              <Check className="size-8 opacity-40" />
-            ) : (
-              <BellOff className="size-8 opacity-40" />
-            )}
-            {tab === "unread"
-              ? "You've read everything."
-              : "No Notifications yet."}
+            <empty.Icon className="size-8 opacity-40" />
+            {empty.message}
           </div>
         ) : (
           groups.map((group) => (
@@ -125,13 +124,8 @@ function InboxList({ onNavigate }: { onNavigate: () => void }) {
               <h3 className="sticky top-0 z-10 bg-background/95 px-5 pt-4 pb-1 text-xs font-medium text-muted-foreground backdrop-blur">
                 {group.label}
               </h3>
-              {group.items.map(({ kind, ...item }) => (
-                <NotificationRow
-                  key={item.id}
-                  item={item}
-                  kind={kind}
-                  onOpen={open}
-                />
+              {group.items.map((row) => (
+                <NotificationRow key={row.id} row={row} onOpen={open} />
               ))}
             </section>
           ))
