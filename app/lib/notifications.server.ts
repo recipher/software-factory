@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, count, eq, isNotNull } from "drizzle-orm";
 import { db } from "~/db";
 import {
+  coupons,
   courseRatings,
   courses,
   purchases,
@@ -16,7 +17,10 @@ import { formatPrice } from "~/lib/utils";
 // any error, so a slow or failing Knock never fails the user's action.
 
 type Workflow =
-  "refund-request-approved" | "refund-request-declined" | "new-rating";
+  | "refund-request-approved"
+  | "refund-request-declined"
+  | "new-rating"
+  | "seat-claimed";
 
 // A type alias rather than an interface, so it fits Knock's open-ended
 // inline-identify shape.
@@ -145,5 +149,52 @@ export async function notifyNewRating(courseRatingId: number) {
       stars: courseRating.rating,
     },
     idempotencyKey: `new-rating:course-rating:${courseRating.id}`,
+  });
+}
+
+/**
+ * Tells the Buyer of a team Purchase that someone claimed one of its Seats,
+ * and how many are now claimed. Nobody is told when the Buyer claims a Seat
+ * in their own Purchase.
+ */
+export async function notifySeatClaimed(couponId: number) {
+  const seat = db
+    .select({ coupon: coupons, purchase: purchases, course: courses })
+    .from(coupons)
+    .innerJoin(purchases, eq(coupons.purchaseId, purchases.id))
+    .innerJoin(courses, eq(coupons.courseId, courses.id))
+    .where(eq(coupons.id, couponId))
+    .get();
+  const redeemerId = seat?.coupon.redeemedByUserId;
+  if (!seat || redeemerId == null || redeemerId === seat.purchase.userId) {
+    return;
+  }
+
+  const buyer = loadUser(seat.purchase.userId);
+  const redeemer = loadUser(redeemerId);
+  if (!buyer || !redeemer) return;
+
+  const seatsOfPurchase = eq(coupons.purchaseId, seat.purchase.id);
+  const total = db
+    .select({ n: count() })
+    .from(coupons)
+    .where(seatsOfPurchase)
+    .get();
+  const claimed = db
+    .select({ n: count() })
+    .from(coupons)
+    .where(and(seatsOfPurchase, isNotNull(coupons.redeemedByUserId)))
+    .get();
+
+  await trigger("seat-claimed", {
+    recipients: [asRecipient(buyer)],
+    actor: asRecipient(redeemer),
+    data: {
+      url: "/team",
+      course_title: seat.course.title,
+      claimed: claimed?.n ?? 0,
+      total: total?.n ?? 0,
+    },
+    idempotencyKey: `seat-claimed:coupon:${couponId}`,
   });
 }
