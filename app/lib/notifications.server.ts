@@ -1,6 +1,12 @@
 import { eq } from "drizzle-orm";
 import { db } from "~/db";
-import { courses, purchases, refundRequests, users } from "~/db/schema";
+import {
+  courseRatings,
+  courses,
+  purchases,
+  refundRequests,
+  users,
+} from "~/db/schema";
 import { knock } from "~/lib/knock.server";
 import { formatPrice } from "~/lib/utils";
 
@@ -9,7 +15,8 @@ import { formatPrice } from "~/lib/utils";
 // fire notifiers after their write commits, without awaiting them, and log
 // any error, so a slow or failing Knock never fails the user's action.
 
-type Workflow = "refund-request-approved" | "refund-request-declined";
+type Workflow =
+  "refund-request-approved" | "refund-request-declined" | "new-rating";
 
 // A type alias rather than an interface, so it fits Knock's open-ended
 // inline-identify shape.
@@ -102,5 +109,41 @@ export async function notifyRefundRequestDeclined(refundRequestId: number) {
       course_title: loaded.course.title,
     },
     idempotencyKey: `refund-request-declined:refund-request:${refundRequestId}`,
+  });
+}
+
+function loadUser(userId: number) {
+  return db.select().from(users).where(eq(users.id, userId)).get();
+}
+
+/**
+ * Tells a course's Instructor that a Learner rated it for the first time.
+ * Callers fire it only when a rating is inserted, never when one changes.
+ */
+export async function notifyNewRating(courseRatingId: number) {
+  const loaded = db
+    .select({ courseRating: courseRatings, learner: users, course: courses })
+    .from(courseRatings)
+    .innerJoin(users, eq(courseRatings.userId, users.id))
+    .innerJoin(courses, eq(courseRatings.courseId, courses.id))
+    .where(eq(courseRatings.id, courseRatingId))
+    .get();
+  if (!loaded) return;
+
+  const { courseRating, learner, course } = loaded;
+  if (course.instructorId === learner.id) return;
+
+  const instructor = loadUser(course.instructorId);
+  if (!instructor) return;
+
+  await trigger("new-rating", {
+    recipients: [asRecipient(instructor)],
+    actor: asRecipient(learner),
+    data: {
+      url: `/instructor/${course.id}`,
+      course_title: course.title,
+      stars: courseRating.rating,
+    },
+    idempotencyKey: `new-rating:course-rating:${courseRating.id}`,
   });
 }
