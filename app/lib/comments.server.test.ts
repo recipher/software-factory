@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 import { calls, failTriggersWith, flushNotifications } from "~/test/knock";
@@ -174,5 +175,77 @@ describe("createComment Notifications", () => {
       expect.objectContaining({ message: "Knock is down" })
     );
     error.mockRestore();
+  });
+});
+
+describe("createComment duplicate submits", () => {
+  beforeEach(() => {
+    testDb
+      .insert(schema.enrollments)
+      .values({ userId: learnerId, courseId })
+      .run();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-15T12:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("returns the first Comment, and notifies once, when the same post arrives twice", async () => {
+    const first = createComment(learnerId, lessonId, null, "How does this work?");
+    vi.setSystemTime(new Date("2026-06-15T12:00:02.000Z"));
+    const second = createComment(learnerId, lessonId, null, "  How does this work?  ");
+    await flushNotifications();
+
+    expect(second.id).toBe(first.id);
+    expect(calls).toMatchObject([
+      { workflow: "new-question", idempotencyKey: `new-question:comment:${first.id}` },
+    ]);
+  });
+
+  it("posts a new Comment when the same text comes more than 60 seconds later", () => {
+    const first = createComment(learnerId, lessonId, null, "Still stuck.");
+    vi.setSystemTime(new Date("2026-06-15T12:01:01.000Z"));
+    const second = createComment(learnerId, lessonId, null, "Still stuck.");
+
+    expect(second.id).not.toBe(first.id);
+  });
+
+  it("posts a new Comment for the same text from a different user", () => {
+    const first = createComment(learnerId, lessonId, null, "Same here.");
+    const second = createComment(instructorId, lessonId, null, "Same here.");
+
+    expect(second.id).not.toBe(first.id);
+  });
+
+  it("posts a new Comment for the same text on a different lesson", () => {
+    const first = createComment(learnerId, lessonId, null, "Thanks!");
+    const second = createComment(learnerId, otherLessonId, null, "Thanks!");
+
+    expect(second.id).not.toBe(first.id);
+  });
+
+  it("posts a new Reply for the same text under a different Comment", () => {
+    const one = createComment(instructorId, lessonId, null, "Question one");
+    const two = createComment(instructorId, lessonId, null, "Question two");
+
+    const first = createComment(learnerId, lessonId, one.id, "Thanks!");
+    const second = createComment(learnerId, lessonId, two.id, "Thanks!");
+
+    expect(second.id).not.toBe(first.id);
+  });
+
+  it("posts a new Comment when the earlier identical one was deleted", () => {
+    const first = createComment(learnerId, lessonId, null, "Typo in here?");
+    testDb
+      .update(schema.comments)
+      .set({ deletedAt: new Date().toISOString() })
+      .where(eq(schema.comments.id, first.id))
+      .run();
+
+    const second = createComment(learnerId, lessonId, null, "Typo in here?");
+
+    expect(second.id).not.toBe(first.id);
   });
 });
