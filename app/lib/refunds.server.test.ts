@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 import { eq } from "drizzle-orm";
+import { calls, failTriggersWith, flushNotifications } from "~/test/knock";
 
 let testDb: ReturnType<typeof createTestDb>;
 
@@ -229,6 +230,78 @@ describe("approveRefundRequest", () => {
     approveRefundRequest(refundRequest.id, makeAdmin().id);
 
     expect(enrollmentsOfBuyer()).toHaveLength(1);
+  });
+});
+
+describe("deciding a Refund Request notifies the Buyer", () => {
+  function workflowsFired() {
+    return calls.map(({ workflow, idempotencyKey }) => ({
+      workflow,
+      idempotencyKey,
+    }));
+  }
+
+  it("fires Refund Request Approved for the approved Refund Request", async () => {
+    const refundRequest = requestRefund(buy(7900).id);
+
+    approveRefundRequest(refundRequest.id, makeAdmin().id);
+    await flushNotifications();
+
+    expect(workflowsFired()).toEqual([
+      {
+        workflow: "refund-request-approved",
+        idempotencyKey: `refund-request-approved:refund-request:${refundRequest.id}`,
+      },
+    ]);
+  });
+
+  it("fires Refund Request Declined for the declined Refund Request", async () => {
+    const refundRequest = requestRefund(buy(7900).id);
+
+    declineRefundRequest(refundRequest.id, makeAdmin().id);
+    await flushNotifications();
+
+    expect(workflowsFired()).toEqual([
+      {
+        workflow: "refund-request-declined",
+        idempotencyKey: `refund-request-declined:refund-request:${refundRequest.id}`,
+      },
+    ]);
+  });
+
+  it("fires nothing when the Refund Request was already decided", async () => {
+    const admin = makeAdmin();
+    const refundRequest = requestRefund(buy(7900).id);
+    declineRefundRequest(refundRequest.id, admin.id);
+    await flushNotifications();
+    calls.length = 0;
+
+    approveRefundRequest(refundRequest.id, admin.id);
+    declineRefundRequest(refundRequest.id, admin.id);
+    await flushNotifications();
+
+    expect(calls).toEqual([]);
+  });
+
+  it("still approves, and logs the error, when Knock fails", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    failTriggersWith(new Error("Knock is down"));
+    const refundRequest = requestRefund(buy(7900).id);
+
+    const approved = approveRefundRequest(refundRequest.id, makeAdmin().id);
+    await flushNotifications();
+
+    expect(approved?.status).toBe(schema.RefundRequestStatus.Approved);
+    const stored = testDb
+      .select()
+      .from(schema.refundRequests)
+      .where(eq(schema.refundRequests.id, refundRequest.id))
+      .get();
+    expect(stored?.status).toBe(schema.RefundRequestStatus.Approved);
+    expect(error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ message: "Knock is down" })
+    );
   });
 });
 
