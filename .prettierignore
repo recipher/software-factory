@@ -8,3 +8,4 @@ build/
 .claude/
 package-lock.json
 skills-lock.json
+eslint-suppressions.json
