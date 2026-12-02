@@ -26,7 +26,8 @@ const migrationsFolder = path.resolve(__dirname, "../drizzle");
 const envFile = path.resolve(__dirname, "../.env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 
-const sqlite = new Database("data.db");
+// SEED_DB_PATH lets scripts/seed.test.ts seed a throwaway file instead.
+const sqlite = new Database(process.env.SEED_DB_PATH ?? "data.db");
 sqlite.pragma("journal_mode = WAL");
 sqlite.pragma("foreign_keys = ON");
 
@@ -161,7 +162,7 @@ async function seed() {
 
   // Owns no courses — the instructor views must survive an instructor with
   // nothing to show.
-  const [instructor3] = db
+  db
     .insert(schema.users)
     .values({
       name: "Priya Nair",
@@ -228,7 +229,7 @@ async function seed() {
     .returning()
     .all();
 
-  // The wider student body. These carry the bulk purchase and progress history
+  // The wider student body. These carry most of the purchase and progress history
   // generated at the bottom of this file. Sign-up dates are spread across the
   // last twelve months, including the last few days.
   const cohortNames = [
@@ -2280,7 +2281,7 @@ This course is still in draft while the cluster examples are rewritten against t
   // ─── Purchases ───
   // Individual purchases for enrolled students
 
-  const [purchase1] = db
+  db
     .insert(schema.purchases)
     .values({
       userId: students[0].id, // Emma — bought course 1 individually
@@ -2780,7 +2781,7 @@ This course is still in draft while the cluster examples are rewritten against t
   );
 
   // ─── Liam's Refund Request ───
-  // One learner with an Open Refund Request. The dates count back from
+  // One Student with an Open Refund Request. The dates count back from
   // today, so the fourteen-day refund window is still open whenever you seed.
 
   const liam = studentByEmail("liam@example.com");
@@ -2921,4 +2922,7 @@ This course is still in draft while the cluster examples are rewritten against t
   }
 }
 
-seed().catch(console.error);
+seed().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

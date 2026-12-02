@@ -1,0 +1,6 @@
+{
+  "app/routes/courses.$slug.purchase.tsx :: team purchase": 5,
+  "app/routes/courses.$slug.tsx :: team purchase": 3,
+  "app/routes/instructor.analytics.tsx :: team purchase": 1,
+  "scripts/seed.ts :: team purchase": 9
+}

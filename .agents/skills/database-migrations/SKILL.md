@@ -15,7 +15,7 @@ Disposable is also why `scripts/seed.ts` is part of every schema change rather t
 
 2. **Generate the migration** — `npm run db:generate`. This writes a new numbered SQL file into `drizzle/`. Read it and confirm it says what you intended.
 
-3. **Update `scripts/seed.ts`** for every table you touched:
+3. **Update `scripts/seed.ts`** for every table you touched. `scripts/seed.test.ts` fails on a table the seed leaves empty:
    - **New table** — add a `DROP TABLE IF EXISTS` line to the drop block at the top of `seed()`, positioned above the tables it has foreign keys into (children drop first), and insert rows for it.
    - **New non-nullable column** — give it a value in every `.values({ ... })` call for that table.
    - **Renamed or removed column** — rename or remove it at every insert site for that table.
@@ -27,16 +27,12 @@ Disposable is also why `scripts/seed.ts` is part of every schema change rather t
 
 Done when every table changed in step 1 is accounted for in step 3, `npm run db:seed` prints its summary, and the typecheck passes.
 
-## When the seed fails to start
+## Resetting `data.db`
 
-A half-applied migration can leave `data.db` in a state the seed cannot drop its way out of. Delete it and reseed:
+`npm run db:reset` deletes `data.db` and reseeds it. Nothing is lost: the file is rebuilt from `drizzle/` and `scripts/seed.ts`. Reach for it when:
 
-```bash
-rm -f data.db data.db-shm data.db-wal
-npm run db:seed
-```
-
-Nothing is lost — the file is rebuilt from `drizzle/` and `scripts/seed.ts`.
+- **The seed fails to start.** A half-applied migration can leave `data.db` in a state the seed cannot drop its way out of.
+- **`db:migrate` says success but the new tables are missing.** After a branch switch, `data.db` can hold a migration from the other branch dated later than this branch's newest. Drizzle then skips the older pending one without an error.
 
 ## `npm run db:migrate`
 

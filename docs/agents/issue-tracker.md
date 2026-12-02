@@ -19,7 +19,8 @@ Target the `origin` remote's repo, never `ai-hero-dev/cohort-005-project`. `gh` 
 
 When set to `yes`, PRs run through the same labels and states as issues, using the `gh pr` equivalents:
 
-- **Read a PR**: `gh pr view <number> --comments` and `gh pr diff <number>` for the diff.
+- **Read a PR**: `gh pr view <number> --comments`. `gh pr view` prints a long `gh event listen` hint on stderr; send stderr to a file and read it only on failure: `gh pr view 45 --json body 2>/tmp/gh.err || cat /tmp/gh.err`.
+- **Read a PR's diff**: `git fetch origin <head> <base>` then `git diff origin/<base>...origin/<head>`, not `gh pr diff`. `.gitattributes` collapses the generated drizzle snapshots in `git diff`; `gh pr diff` prints them in full.
 - **List external PRs for triage**: `gh pr list --state open --json number,title,body,labels,author,authorAssociation,comments` then keep only `authorAssociation` of `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, or `NONE` (drop `OWNER`/`MEMBER`/`COLLABORATOR`).
 - **Comment / label / close**: `gh pr comment`, `gh pr edit --add-label`/`--remove-label`, `gh pr close`.
 
