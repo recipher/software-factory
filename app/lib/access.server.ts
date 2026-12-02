@@ -1,28 +1,34 @@
 import { data } from "react-router";
 import { eq, and } from "drizzle-orm";
+import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { db } from "~/db";
+import * as schema from "~/db/schema";
 import {
   UserRole,
   users,
   courses,
   enrollments,
+  lessons,
+  modules,
   purchases,
 } from "~/db/schema";
 import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
 import { checkPppAccess } from "~/lib/ppp";
 
-function getUserById(id: number) {
-  return db.select().from(users).where(eq(users.id, id)).get();
+type Db = BetterSQLite3Database<typeof schema>;
+
+function getUserById(database: Db, id: number) {
+  return database.select().from(users).where(eq(users.id, id)).get();
 }
 
-function getCourseById(id: number) {
-  return db.select().from(courses).where(eq(courses.id, id)).get();
+function getCourseById(database: Db, id: number) {
+  return database.select().from(courses).where(eq(courses.id, id)).get();
 }
 
-function findEnrollment(userId: number, courseId: number) {
-  return db
-    .select()
+function isUserEnrolled(database: Db, userId: number, courseId: number) {
+  return !!database
+    .select({ id: enrollments.id })
     .from(enrollments)
     .where(
       and(eq(enrollments.userId, userId), eq(enrollments.courseId, courseId))
@@ -30,12 +36,8 @@ function findEnrollment(userId: number, courseId: number) {
     .get();
 }
 
-function isUserEnrolled(userId: number, courseId: number) {
-  return !!findEnrollment(userId, courseId);
-}
-
-function findPurchase(userId: number, courseId: number) {
-  return db
+function findPurchase(database: Db, userId: number, courseId: number) {
+  return database
     .select()
     .from(purchases)
     .where(and(eq(purchases.userId, userId), eq(purchases.courseId, courseId)))
@@ -89,15 +91,27 @@ export async function getAccess(
 ): Promise<Access> {
   const userId = await getCurrentUserId(request);
   if (!userId) return SIGNED_OUT;
+  return resolveAccess(db, userId, courseId, await resolveCountry(request));
+}
 
-  const user = getUserById(userId);
+/**
+ * getAccess without the request: the caller supplies who is signed in and the
+ * country they're in. Takes the database first so tests can hand in their own.
+ */
+export function resolveAccess(
+  database: Db,
+  userId: number,
+  courseId: number,
+  currentCountry: string | null
+): Access {
+  const user = getUserById(database, userId);
   if (!user) return SIGNED_OUT;
 
-  const course = getCourseById(courseId);
+  const course = getCourseById(database, courseId);
   const isAdmin = user.role === UserRole.Admin;
   const isOwningInstructor = course?.instructorId === userId;
   const isStaff = isAdmin || isOwningInstructor;
-  const enrolled = isUserEnrolled(userId, courseId);
+  const enrolled = isUserEnrolled(database, userId, courseId);
 
   // PPP only restricts students who bought at a discount — staff are exempt.
   let ppp = {
@@ -107,8 +121,7 @@ export async function getAccess(
   };
 
   if (enrolled && !isStaff && course) {
-    const purchase = findPurchase(userId, courseId);
-    const currentCountry = await resolveCountry(request);
+    const purchase = findPurchase(database, userId, courseId);
     ppp = checkPppAccess(
       course.price,
       course.pppEnabled,
@@ -163,6 +176,83 @@ export async function requireContentAccess(
   return access;
 }
 
+export type LessonContentAccess =
+  | { ok: true; access: Access }
+  | { ok: false; status: 401 | 403 | 404; message: string };
+
+/**
+ * May this user act on this Lesson's content (Bookmark it, write a Note on it)?
+ * 401 when signed out, 403 without content access, 404 when the Lesson isn't
+ * in the course, so access to one course can't reach another course's Lessons.
+ */
+export function checkLessonContentAccess(
+  database: Db,
+  userId: number | null,
+  courseId: number,
+  lessonId: number,
+  currentCountry: string | null
+): LessonContentAccess {
+  if (!userId) {
+    return {
+      ok: false,
+      status: 401,
+      message: "Select a user from the DevUI panel.",
+    };
+  }
+
+  const access = resolveAccess(database, userId, courseId, currentCountry);
+  if (!access.userId) {
+    return {
+      ok: false,
+      status: 401,
+      message: "Select a user from the DevUI panel.",
+    };
+  }
+  if (!access.canViewContent) {
+    return {
+      ok: false,
+      status: 403,
+      message: "You must be enrolled in this course.",
+    };
+  }
+
+  const inCourse = database
+    .select({ id: lessons.id })
+    .from(lessons)
+    .innerJoin(modules, eq(modules.id, lessons.moduleId))
+    .where(and(eq(lessons.id, lessonId), eq(modules.courseId, courseId)))
+    .get();
+  if (!inCourse) {
+    return {
+      ok: false,
+      status: 404,
+      message: "Lesson not found in this course",
+    };
+  }
+
+  return { ok: true, access };
+}
+
+/**
+ * Throws the checkLessonContentAccess failure as a response. Use in actions
+ * that change a Lesson's per-Student data: loader guards don't protect actions.
+ */
+export async function requireLessonContentAccess(
+  request: Request,
+  courseId: number,
+  lessonId: number
+): Promise<Access> {
+  const result = checkLessonContentAccess(
+    db,
+    await getCurrentUserId(request),
+    courseId,
+    lessonId,
+    await resolveCountry(request)
+  );
+  if (!result.ok) throw data(result.message, { status: result.status });
+  return result.access;
+}
+
 /**
  * Throws unless the user is the course's own instructor, or an admin.
  */
@@ -189,7 +279,7 @@ export async function requireStaff(
  */
 export async function requireInstructorOrAdmin(request: Request) {
   const userId = await requireUserId(request);
-  const user = getUserById(userId);
+  const user = getUserById(db, userId);
 
   if (
     !user ||

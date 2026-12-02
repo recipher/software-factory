@@ -3,7 +3,11 @@ import { Link, useFetcher, useNavigate } from "react-router";
 import { toast } from "sonner";
 import type { Route } from "./+types/courses.$slug.lessons.$lessonId";
 import { getCurrentUserId } from "~/lib/session";
-import { getAccess, requireContentAccess } from "~/lib/access.server";
+import {
+  getAccess,
+  requireContentAccess,
+  requireLessonContentAccess,
+} from "~/lib/access.server";
 import { renderComment } from "~/lib/comment-markdown.server";
 import {
   createComment,
@@ -71,10 +75,6 @@ import { MAX_NOTE_LENGTH } from "~/lib/notes";
 const lessonParamsSchema = z.object({
   slug: z.string().min(1),
   lessonId: z.coerce.number().int(),
-});
-
-const markCompleteSchema = z.object({
-  intent: z.literal("mark-complete"),
 });
 
 const createCommentSchema = z.object({
@@ -902,16 +902,8 @@ export async function action({ params, request }: Route.ActionArgs) {
     }
   }
 
-  // Bookmark and Note intents re-check content access here, like the comment
-  // intents — loader guards don't protect actions. The lesson must also belong
-  // to this course, or access to one course would reach another's lessons.
   if (intent === "toggle-bookmark" || intent === "save-note") {
-    await requireContentAccess(request, course.id);
-    const lesson = getLessonById(lessonId);
-    const mod = lesson ? getModuleById(lesson.moduleId) : undefined;
-    if (!mod || mod.courseId !== course.id) {
-      throw data("Lesson not found in this course", { status: 404 });
-    }
+    await requireLessonContentAccess(request, course.id, lessonId);
 
     if (intent === "toggle-bookmark") {
       const bookmarked = toggleBookmark(db, currentUserId, lessonId, new Date());
