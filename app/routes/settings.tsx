@@ -111,8 +111,7 @@ export async function action({ request }: Route.ActionArgs) {
 
   const { name, bio } = parsed.data;
 
-  db
-    .update(users)
+  db.update(users)
     .set({ name, email: currentUser.email, bio: bio || null })
     .where(eq(users.id, currentUser.id))
     .returning()
@@ -124,12 +123,17 @@ type BuyersRefundRequest =
   Route.ComponentProps["loaderData"]["refundRequests"][number];
 
 function waitingSummary(requestedCount: number) {
-  if (requestedCount === 0) return "None of your refund requests is waiting for an admin.";
-  if (requestedCount === 1) return "One refund request is waiting for an admin.";
+  if (requestedCount === 0)
+    return "None of your refund requests is waiting for an admin.";
+  if (requestedCount === 1)
+    return "One refund request is waiting for an admin.";
   return `${requestedCount} refund requests are waiting for an admin.`;
 }
 
-const statusBadges: Record<RefundRequestStatus, { label: string; className: string }> = {
+const statusBadges: Record<
+  RefundRequestStatus,
+  { label: string; className: string }
+> = {
   [RefundRequestStatus.Requested]: {
     label: "Requested",
     className:
@@ -166,7 +170,8 @@ function RefundRequestOutcome({
   if (refundRequest.status === RefundRequestStatus.Approved) {
     return (
       <p className="mt-2 text-sm text-muted-foreground">
-        Refunded {formatPrice(refundRequest.amountRefunded ?? refundRequest.amountPaid)}.
+        Refunded{" "}
+        {formatPrice(refundRequest.amountRefunded ?? refundRequest.amountPaid)}.
         Your access from this purchase has ended.
       </p>
     );
@@ -200,7 +205,8 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
       toast.success("Profile updated successfully.");
     }
     if (fetcher.state === "idle" && fetcher.data?.errors) {
-      const firstError = Object.values(fetcher.data.errors)[0] as string | undefined;
+      const firstError = Object.values(fetcher.data.errors)[0] as
+        string | undefined;
       if (firstError) toast.error(firstError);
     }
   }, [fetcher.state, fetcher.data]);
@@ -268,10 +274,7 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
                 </p>
               </div>
             )}
-            <Button
-              type="submit"
-              disabled={fetcher.state !== "idle"}
-            >
+            <Button type="submit" disabled={fetcher.state !== "idle"}>
               {fetcher.state !== "idle" ? "Saving..." : "Save Changes"}
             </Button>
           </fetcher.Form>
@@ -333,12 +336,10 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
           : "Please select a user from the DevUI panel.";
     } else if (error.status === 404) {
       title = "User not found";
-      message =
-        typeof error.data === "string" ? error.data : "User not found.";
+      message = typeof error.data === "string" ? error.data : "User not found.";
     } else {
       title = `Error ${error.status}`;
-      message =
-        typeof error.data === "string" ? error.data : error.statusText;
+      message = typeof error.data === "string" ? error.data : error.statusText;
     }
   }
 

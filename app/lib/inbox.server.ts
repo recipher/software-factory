@@ -36,7 +36,9 @@ function readConfig() {
     })
       .filter(([, value]) => !value)
       .map(([name]) => name);
-    console.warn(`[inbox] ${missing.join(", ")} not set, so the Inbox is hidden.`);
+    console.warn(
+      `[inbox] ${missing.join(", ")} not set, so the Inbox is hidden.`
+    );
   }
   return null;
 }

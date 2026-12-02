@@ -116,7 +116,11 @@ describe("checkRefundable", () => {
       (position) =>
         testDb
           .insert(schema.lessons)
-          .values({ moduleId: module.id, title: `Lesson ${position}`, position })
+          .values({
+            moduleId: module.id,
+            title: `Lesson ${position}`,
+            position,
+          })
           .returning()
           .get().id
     );
@@ -396,7 +400,10 @@ describe("createRefundRequest", () => {
     await flushNotifications();
 
     expect(
-      calls.map(({ workflow, idempotencyKey }) => ({ workflow, idempotencyKey }))
+      calls.map(({ workflow, idempotencyKey }) => ({
+        workflow,
+        idempotencyKey,
+      }))
     ).toEqual([
       {
         workflow: "refund-request-requested",
