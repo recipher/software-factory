@@ -43,7 +43,12 @@ beforeEach(() => {
 
 describe("createComment", () => {
   it("posts a top-level Comment on the lesson, trimmed", () => {
-    const comment = createComment(learnerId, lessonId, null, "  How does this work?  ");
+    const comment = createComment(
+      learnerId,
+      lessonId,
+      null,
+      "  How does this work?  "
+    );
 
     expect(comment).toMatchObject({
       userId: learnerId,
@@ -54,9 +59,19 @@ describe("createComment", () => {
   });
 
   it("posts a Reply to a top-level Comment", () => {
-    const question = createComment(learnerId, lessonId, null, "How does this work?");
+    const question = createComment(
+      learnerId,
+      lessonId,
+      null,
+      "How does this work?"
+    );
 
-    const reply = createComment(instructorId, lessonId, question.id, "Like this.");
+    const reply = createComment(
+      instructorId,
+      lessonId,
+      question.id,
+      "Like this."
+    );
 
     expect(reply).toMatchObject({
       userId: instructorId,
@@ -140,7 +155,12 @@ describe("createComment Notifications", () => {
     await flushNotifications();
     calls.length = 0;
 
-    const reply = createComment(instructorId, lessonId, question.id, "Like this.");
+    const reply = createComment(
+      instructorId,
+      lessonId,
+      question.id,
+      "Like this."
+    );
     await flushNotifications();
 
     expect(calls).toMatchObject([
@@ -193,14 +213,27 @@ describe("createComment duplicate submits", () => {
   });
 
   it("returns the first Comment, and notifies once, when the same post arrives twice", async () => {
-    const first = createComment(learnerId, lessonId, null, "How does this work?");
+    const first = createComment(
+      learnerId,
+      lessonId,
+      null,
+      "How does this work?"
+    );
     vi.setSystemTime(new Date("2026-06-15T12:00:02.000Z"));
-    const second = createComment(learnerId, lessonId, null, "  How does this work?  ");
+    const second = createComment(
+      learnerId,
+      lessonId,
+      null,
+      "  How does this work?  "
+    );
     await flushNotifications();
 
     expect(second.id).toBe(first.id);
     expect(calls).toMatchObject([
-      { workflow: "new-question", idempotencyKey: `new-question:comment:${first.id}` },
+      {
+        workflow: "new-question",
+        idempotencyKey: `new-question:comment:${first.id}`,
+      },
     ]);
   });
 

@@ -1,9 +1,6 @@
 ## Verification checks
 
-Do these checks in this order before you report a change to `app/` as complete:
-
-1. `npm run typecheck`
-2. `npm run test`
+Run `npm run check` before you report a change as complete. It runs formatting, lint, the glossary check, typecheck and tests, the same as the pre-commit hook and CI.
 
 ## When something breaks
 

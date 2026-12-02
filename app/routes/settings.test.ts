@@ -57,16 +57,26 @@ function refundRequestWithStatus(status: schema.RefundRequestStatus) {
 
 describe("the Buyer's Settings page", () => {
   it("lists Approved and Declined Refund Requests with their outcome, as well as Requested ones", async () => {
-    const requested = refundRequestWithStatus(schema.RefundRequestStatus.Requested);
-    const approved = refundRequestWithStatus(schema.RefundRequestStatus.Approved);
-    const declined = refundRequestWithStatus(schema.RefundRequestStatus.Declined);
+    const requested = refundRequestWithStatus(
+      schema.RefundRequestStatus.Requested
+    );
+    const approved = refundRequestWithStatus(
+      schema.RefundRequestStatus.Approved
+    );
+    const declined = refundRequestWithStatus(
+      schema.RefundRequestStatus.Declined
+    );
 
     const { refundRequests } = await loadSettings();
 
     expect(refundRequests).toHaveLength(3);
     expect(refundRequests).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: requested.id, status: "requested", resolvedAt: null }),
+        expect.objectContaining({
+          id: requested.id,
+          status: "requested",
+          resolvedAt: null,
+        }),
         expect.objectContaining({
           id: approved.id,
           status: "approved",

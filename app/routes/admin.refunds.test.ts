@@ -56,10 +56,17 @@ async function decide(
   intent: "approve" | "decline",
   refundRequestId: number
 ) {
-  const request = await signedInAs(asAdminId, "http://localhost/admin/refunds", {
-    method: "POST",
-    body: new URLSearchParams({ intent, refundRequestId: String(refundRequestId) }),
-  });
+  const request = await signedInAs(
+    asAdminId,
+    "http://localhost/admin/refunds",
+    {
+      method: "POST",
+      body: new URLSearchParams({
+        intent,
+        refundRequestId: String(refundRequestId),
+      }),
+    }
+  );
   return action({ request, params: {}, context: {} } as Parameters<
     typeof action
   >[0]);
@@ -69,7 +76,13 @@ function buy(createdAt = "2026-11-20T10:00:00.000Z") {
   testDb.insert(schema.enrollments).values({ userId: buyerId, courseId }).run();
   return testDb
     .insert(schema.purchases)
-    .values({ userId: buyerId, courseId, amountPaid: 7900, country: "US", createdAt })
+    .values({
+      userId: buyerId,
+      courseId,
+      amountPaid: 7900,
+      country: "US",
+      createdAt,
+    })
     .returning()
     .get();
 }
@@ -93,7 +106,11 @@ function addLessons(count: number) {
     (_, index) =>
       testDb
         .insert(schema.lessons)
-        .values({ moduleId: module.id, title: `Lesson ${index + 1}`, position: index + 1 })
+        .values({
+          moduleId: module.id,
+          title: `Lesson ${index + 1}`,
+          position: index + 1,
+        })
         .returning()
         .get().id
   );
@@ -244,14 +261,19 @@ describe("deciding a Refund Request another Admin already decided", () => {
     const bob = makeAdmin("Bob Admin", "bob@example.com");
     await decide(adminId, "decline", refundRequest.id);
 
-    await expect(decide(bob.id, "approve", refundRequest.id)).rejects.toMatchObject({
+    await expect(
+      decide(bob.id, "approve", refundRequest.id)
+    ).rejects.toMatchObject({
       data: "Ada Admin already declined this refund request.",
       init: { status: 409 },
     });
 
     const { refundRequests } = await loadPage("?status=declined");
     expect(refundRequests).toEqual([
-      expect.objectContaining({ id: refundRequest.id, resolvedByName: "Ada Admin" }),
+      expect.objectContaining({
+        id: refundRequest.id,
+        resolvedByName: "Ada Admin",
+      }),
     ]);
     expect(testDb.select().from(schema.enrollments).all()).toHaveLength(1);
   });

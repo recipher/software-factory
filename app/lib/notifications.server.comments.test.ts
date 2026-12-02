@@ -105,9 +105,7 @@ describe("notifyNewQuestion", () => {
     await notifyNewQuestion(question.id);
 
     const { data } = calls[0] as { data: { excerpt: string } };
-    expect(data.excerpt).toBe(
-      `First line ${"word ".repeat(24)}word…`
-    );
+    expect(data.excerpt).toBe(`First line ${"word ".repeat(24)}word…`);
   });
 
   it("doesn't fire for a top-level Comment from the course's Instructor", async () => {
@@ -140,7 +138,10 @@ describe("notifyNewQuestion", () => {
 describe("notifyNewReply", () => {
   it("tells the top-level Comment's author who replied what, linking to the thread", async () => {
     const sam = makeUser("Sam", schema.UserRole.Student);
-    testDb.insert(schema.enrollments).values({ userId: sam.id, courseId }).run();
+    testDb
+      .insert(schema.enrollments)
+      .values({ userId: sam.id, courseId })
+      .run();
     const question = comment(learner.id, "How do I use useEffect?");
     const reply = comment(sam.id, "Pass it a function.", question.id);
 
@@ -217,7 +218,11 @@ describe("notifyNewReply", () => {
 
   it("doesn't notify someone replying to their own Comment", async () => {
     const question = comment(learner.id, "How do I use useEffect?");
-    const reply = comment(learner.id, "Never mind, I worked it out.", question.id);
+    const reply = comment(
+      learner.id,
+      "Never mind, I worked it out.",
+      question.id
+    );
 
     await notifyNewReply(reply.id);
 

@@ -28,7 +28,9 @@ import { Button } from "~/components/ui/button";
 import { AlertTriangle, ReceiptText } from "lucide-react";
 
 const statusFilterSchema = z.object({
-  status: z.nativeEnum(RefundRequestStatus).default(RefundRequestStatus.Requested),
+  status: z
+    .nativeEnum(RefundRequestStatus)
+    .default(RefundRequestStatus.Requested),
 });
 
 const decisionSchema = z.object({
@@ -177,7 +179,10 @@ export async function loader({ request }: Route.LoaderArgs) {
     .all()
     .map((refundRequest) => ({
       ...refundRequest,
-      progress: getRefundProgress(refundRequest.buyerId, refundRequest.courseId),
+      progress: getRefundProgress(
+        refundRequest.buyerId,
+        refundRequest.courseId
+      ),
     }));
 
   return {
@@ -224,7 +229,8 @@ export async function action({ request }: Route.ActionArgs) {
   };
 }
 
-type RefundRequestRow = Route.ComponentProps["loaderData"]["refundRequests"][number];
+type RefundRequestRow =
+  Route.ComponentProps["loaderData"]["refundRequests"][number];
 
 const statusTabs = [
   { status: RefundRequestStatus.Requested, label: "Requested" },
@@ -233,7 +239,8 @@ const statusTabs = [
 ];
 
 const emptyMessages: Record<RefundRequestStatus, string> = {
-  [RefundRequestStatus.Requested]: "No refund requests are waiting for a decision.",
+  [RefundRequestStatus.Requested]:
+    "No refund requests are waiting for a decision.",
   [RefundRequestStatus.Approved]: "No refund requests have been approved yet.",
   [RefundRequestStatus.Declined]: "No refund requests have been declined yet.",
 };
